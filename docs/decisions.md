@@ -41,7 +41,7 @@ status is updated. `ADR-012a` remains at its historical position.
 | [ADR-012](#adr-012--superset-on-athena-gotchas-config-drivers-iam-catalog-case) | Superset-on-Athena gotchas | Accepted |
 | [ADR-012a](#adr-012a--dashboardchart-linkage-on-superset-60-and-the--in-chart-names) | Dashboard↔chart linkage on Superset 6.0 | Accepted |
 | [ADR-013](#adr-013--bronze-write-path-pruned-scan-merge-transient-retry-s3-timeouts) | Bronze write path: pruned-scan merge, retry, timeouts | Accepted |
-| [ADR-014](#adr-014--consumer-scale-out-to-3-replicas--batching-window-fix) | Consumer scale-out to 3 replicas + batching window | Amended by ADR-030 (metrics ordering) |
+| [ADR-014](#adr-014--consumer-scale-out-to-3-replicas--batching-window-fix) | Consumer scale-out to 3 replicas + batching window | Amended by ADR-030 (metrics ordering), ADR-031 (cadence) |
 | [ADR-015](#adr-015--cross-replica-duplication-on-rebalance-refresh-before-scan--revoke-commit) | Cross-replica duplication on rebalance | Accepted |
 | [ADR-016](#adr-016--whole-table-integrity-check-on-the-maintenance-cadence) | Whole-table integrity check | Accepted |
 | [ADR-017](#adr-017--business-gold-summary--tabbed-dashboard-two-audiences) | Business gold summary + tabbed dashboard | Accepted |
@@ -56,8 +56,10 @@ status is updated. `ADR-012a` remains at its historical position.
 | [ADR-026](#adr-026--archive-1m-klines-backfill-for-chart-history-bronze_klines) | Archive 1m klines backfill | Accepted |
 | [ADR-027](#adr-027--readable-default-view-btc-24-h-detail--30-d-trend) | Readable default view | Accepted |
 | [ADR-028](#adr-028--explicit-symbolpartition-routing-for-tradesraw) | Explicit symbol→partition routing | Accepted |
-| [ADR-029](#adr-029--separate-ticker-stream-for-top-of-book-microstructure) | Separate `@ticker` stream | Accepted |
-| [ADR-030](#adr-030--start-the-batch-window-after-the-whole-flush) | Start the batch window after the whole flush | Accepted |
+| [ADR-029](#adr-029--separate-ticker-stream-for-top-of-book-microstructure) | Separate `@ticker` stream | Accepted; cadence amended by ADR-031 |
+| [ADR-030](#adr-030--start-the-batch-window-after-the-whole-flush) | Start the batch window after the whole flush | Amended by ADR-032 |
+| [ADR-031](#adr-031--five-minute-micro-batches-with-a-batch-scoped-dedup-scan) | Five-minute micro-batches + batch-scoped dedup | Accepted |
+| [ADR-032](#adr-032--aggregate-pipeline-metrics-and-start-the-window-before-observability) | Aggregate metrics; window before observability | Accepted |
 
 ## ADR-001 — Bronze idempotency via upsert, not append-only
 
@@ -274,7 +276,9 @@ status is updated. `ADR-012a` remains at its historical position.
 
 ## ADR-013 — Bronze write path: pruned-scan merge, transient retry, S3 timeouts
 
-- **Status:** accepted; replaces the full-table upsert on the write path.
+- **Status:** accepted; replaces the full-table upsert on the write path. Amended by
+  ADR-031, which narrows the scan from the batch's day to its event-time range and
+  raises `max.poll.interval.ms` to 15 minutes.
 - **Context:** three problems stacked after the 7-coin launch:
   1. `table.upsert` merged against the whole table in Python. Work grew with table
      size, so a 20k batch crawled at 100% CPU while a ~1M backlog built up.
@@ -298,7 +302,8 @@ status is updated. `ADR-012a` remains at its historical position.
 
 ## ADR-014 — Consumer scale-out to 3 replicas + batching-window fix
 
-- **Status:** accepted; amended by ADR-030 for metrics ordering.
+- **Status:** accepted; amended by ADR-030 for metrics ordering, and by ADR-031
+  for cadence and scan scope.
 - **Context:** one consumer could not keep up with seven streams. Diagnosis found
   three separate problems, only one about capacity:
   1. **The real stall:** `TradeBatcher.drain()` reset the 45-second window at the
@@ -599,16 +604,19 @@ status is updated. `ADR-012a` remains at its historical position.
 - **Why:** a separate path cannot slow trade ingestion, and the snapshot rate is
   low enough for one consumer.
 - **Consequence:** quoted spread and depth sit next to realised prices at ~5–7
-  messages/s; batches follow the shared 45 s window, and commits can take tens of
-  seconds under concurrent Glue updates. Two charts use the Symbol filter. Limits: a snapshot
+  messages/s; batches follow the shared five-minute window (ADR-031), and commits
+  can take tens of seconds under concurrent Glue updates. Two charts use the Symbol filter. Limits: a snapshot
   is keyed to the event second, so two updates in the same second would collapse;
   Binance emits at most one per second. This is top-of-book, not a full order
   book, and historical quote data cannot be recovered.
 
 ## ADR-030 — Start the batch window after the whole flush
 
-- **Status:** accepted; amends ADR-014, which had moved the window after the write
-  and commit but not after the metrics append.
+- **Status:** amended by ADR-032, which moves the window reset before the lag and
+  metrics work rather than after it. The underlying rule still holds: the window
+  measures collection time, not the previous flush. This record originally amended
+  ADR-014, which had moved the window after the write and commit but not after the
+  metrics append.
 - **Context:** ADR-014 fixed the one-row batch loop by moving `start_window()` out
   of `drain()` and after the write and offset commit. The flush still did one more
   blocking step: `ops.append_metrics()` wrote to Iceberg and could take ~40 seconds
@@ -628,3 +636,52 @@ status is updated. `ADR-012a` remains at its historical position.
   no longer shrink every subsequent batch. Unit tests cover window semantics; the
   caller ordering is verified live by batch size, lag, and the absence of
   `rows: 1` in `batch_committed`.
+
+## ADR-031 — Five-minute micro-batches with a batch-scoped dedup scan
+
+- **Status:** accepted. Amends ADR-013 (scan scope) and ADR-014 (cadence); the
+  ticker consequence in ADR-029 follows the new window.
+- **Context:** every flush writes one Parquet file per `(symbol, day)` partition,
+  no matter how many rows it holds. At a 45-second window across seven symbols,
+  trades and tickers each produced about 13.4k objects/day; together with the ops
+  metrics that was roughly 34.6k objects/day. The dedup step also read most of the
+  event day per batch (`day_lo`–`day_hi`) and built a Python set of every key in
+  that range. Gold is rebuilt only every ~30–35 minutes, so sub-five-minute bronze
+  latency bought nothing visible.
+- **Decision:** flush on a five-minute window. Trades cap at 50,000 rows; tickers,
+  which carry 14 columns per 1 Hz snapshot, cap at 20,000. Bound the dedup scan to
+  `[min(event_time) − margin, max(event_time) + margin]` (default margin one hour)
+  and replace the Python key set with an Arrow `left anti` join, deduplicating the
+  incoming batch first. Raise `max.poll.interval.ms` to 900 s and give consumers a
+  120 s stop grace period so a large flush and its retries finish before the group
+  rebalances.
+- **Why:** file count is a function of commits, not rows. A duplicate key by
+  definition carries the same `event_time` as the incoming row, so the batch's own
+  range is sufficient; the margin only covers producer clock skew and a late
+  replay. Arrow keeps both the anti-join and the within-batch dedup batch-sized,
+  and manifest pruning turns the scan into a handful of files.
+- **Consequence:** estimated ~5k objects/day (~85% fewer) with no schema change.
+  The dedup read per flush falls from roughly a day of partitions to about two
+  hours around the batch. Replay and idempotency tests are unchanged. Trade-off:
+  bronze lands up to five minutes later, which is invisible under 30–35 minute
+  gold freshness, and each file is larger, so scheduled `OPTIMIZE` still matters.
+
+## ADR-032 — Aggregate pipeline metrics and start the window before observability
+
+- **Status:** accepted; amends ADR-030.
+- **Context:** `pipeline_metrics` is an unpartitioned append table read by
+  Superset. At one row per flush per writer it added about 7.7k objects/day and was
+  never compacted. ADR-030 reset the batch window after the metrics append, so a
+  slow append still delayed the start of the next collection window.
+- **Decision:** accumulate per-flush `BatchReport`s and append one row per
+  `metrics_interval_s` (900 s): rows are summed, `max_event_time` is the latest
+  seen, `lag_messages` is the most recent sample, and `commit_ms` is the mean flush
+  time. Reset the batch window immediately after the write and offset commit, then
+  read lag and append metrics. Flush the accumulator on shutdown.
+- **Why:** observability should not sit on the ingestion critical path, and one row
+  per 15 minutes keeps the same signals at about 20× fewer objects than the old
+  45-second cadence.
+- **Consequence:** a crash loses at most one aggregated metrics row (a gap, never a
+  duplicate). Lag is sampled at the last flush instead of recorded per batch, and
+  Superset sees fewer, wider rows. The `pipeline_metrics` schema is unchanged, so
+  existing datasets keep working.

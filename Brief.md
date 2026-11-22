@@ -29,7 +29,7 @@ Success means a reader can answer three questions:
 | Streams | Trades (`@trade`) and 1 Hz top-of-book quotes (`@ticker`) |
 | Volume | ~150–200 trades/s (~15M/day), plus ~5–7 quote messages/s |
 | Cadence | Quality → dbt → dashboard every ~30–35 minutes; maintenance every 72 cycles |
-| Freshness | Gold tables ≤ ~35 minutes; ticker data ≤ ~1 minute |
+| Freshness | Gold tables ≤ ~35 minutes; ticker data ≤ ~5 minutes |
 | Storage | Apache Iceberg tables on Amazon S3, registered in AWS Glue |
 | Serving | Apache Superset: 20 charts, 10 datasets, two tabs |
 | Monthly cost | ~$11–12 at current volume; $20 budget alert |
@@ -178,7 +178,7 @@ Controls:
   independent resources concurrently);
 - the pipeline IAM user has a scoped, least-privilege policy;
 - live tables are partitioned by day and symbol, so queries scan less;
-- writes are batched (45 seconds or 20,000 rows) to limit requests;
+- writes are batched (five minutes or 50,000 rows; tickers 20,000) to limit requests;
 - `OPTIMIZE` and `VACUUM` run on a schedule;
 - teardown is `tofu destroy` with human approval, after emptying the lake bucket;
   local volumes are removed separately.

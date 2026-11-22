@@ -26,6 +26,13 @@ def test_defaults_when_no_env_and_no_dotenv(monkeypatch: MonkeyPatch, tmp_path: 
     assert settings.catalog_type == "glue"
     assert settings.s3_connect_timeout_s == 15.0
     assert settings.s3_request_timeout_s == 60.0
+    # Batching defaults: five-minute windows, tickers capped lower (ADR-031/032).
+    assert settings.batch_interval_s == 300
+    assert settings.batch_max_rows == 50_000
+    assert settings.ticker_batch_interval_s == 300
+    assert settings.ticker_batch_max_rows == 20_000
+    assert settings.metrics_interval_s == 900
+    assert settings.dedup_scan_margin_s == 3600
 
 
 def test_glue_catalog_carries_s3_timeouts() -> None:

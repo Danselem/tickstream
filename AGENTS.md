@@ -43,7 +43,7 @@ Run `make lint typecheck test` before finishing any task.
 ## Design rules
 - **Delivery is at-least-once; processing must be idempotent.** Deduplicate on `(symbol, trade_id)`. Replays must never create duplicates.
 - Commit Kafka offsets only after the Iceberg write succeeds.
-- Write to Iceberg in micro-batches (30-60 s), never per event. Partition by date and symbol.
+- Write to Iceberg in micro-batches (five-minute windows; see ADR-031), never per event. Partition by date and symbol.
 - Handle small files: compaction (Athena `OPTIMIZE`) and snapshot cleanup (`VACUUM`) are part of the design.
 - Producer: reconnect with exponential backoff, handle ping/pong, shut down gracefully.
 - All timestamps in UTC. Keep both event time and ingest time.

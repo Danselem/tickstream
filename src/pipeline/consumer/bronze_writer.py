@@ -1,5 +1,6 @@
 """Bronze writer: idempotent micro-batch upserts into the Iceberg bronze table."""
 
+from datetime import timedelta
 from pathlib import Path
 
 from pyiceberg.table import Table
@@ -32,13 +33,12 @@ class BronzeWriter:
             if settings.catalog_type == "sql"
             else f"s3://{settings.s3_bucket}/bronze/{BRONZE_TABLE}"
         )
-        self._table: Table = ensure_bronze_table(
-            catalog, settings.glue_database, location=location
-        )
+        self._table: Table = ensure_bronze_table(catalog, settings.glue_database, location=location)
+        self._scan_margin = timedelta(seconds=settings.dedup_scan_margin_s)
         logger.info("bronze_ready", table=f"{settings.glue_database}.{BRONZE_TABLE}")
 
     def write(self, events: list[TradeEvent]) -> int:
-        """Append the batch's new rows (partition-scoped anti-join inside).
+        """Append the batch's new rows (event-time-scoped anti-join inside).
 
         Transient S3/Glue/commit failures are retried with backoff; a hard
         failure raises and the caller must not commit offsets (replay appends
@@ -46,7 +46,8 @@ class BronzeWriter:
         if not events:
             raise ValueError("refusing to write an empty batch")
         appended = with_transient_retry(
-            lambda: upsert_events(self._table, events), action="bronze_write"
+            lambda: upsert_events(self._table, events, self._scan_margin),
+            action="bronze_write",
         )
         logger.info(
             "bronze_write", rows=len(events), appended=appended, skipped=len(events) - appended
@@ -62,14 +63,16 @@ class TickerWriter:
         self._table: Table = ensure_ticker_table(
             catalog, settings.glue_database, location=ticker_location(settings)
         )
+        self._scan_margin = timedelta(seconds=settings.dedup_scan_margin_s)
         logger.info("ticker_bronze_ready", table=f"{settings.glue_database}.{TICKER_TABLE}")
 
     def write(self, events: list[TickerEvent]) -> int:
-        """Append new snapshots (partition-scoped anti-join); replay appends nothing."""
+        """Append new snapshots (event-time-scoped anti-join); replay appends nothing."""
         if not events:
             raise ValueError("refusing to write an empty batch")
         appended = with_transient_retry(
-            lambda: upsert_tickers(self._table, events), action="ticker_bronze_write"
+            lambda: upsert_tickers(self._table, events, self._scan_margin),
+            action="ticker_bronze_write",
         )
         logger.info(
             "ticker_write",

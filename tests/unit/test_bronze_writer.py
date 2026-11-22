@@ -4,20 +4,24 @@ The replay test is the guardrail for the known PyIceberg partitioned-upsert
 regression (issue #3758): writing the same batch twice must not duplicate rows.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from pyiceberg.catalog import Catalog
 from pyiceberg.exceptions import NamespaceAlreadyExistsError
+from pyiceberg.expressions import GreaterThanOrEqual, LessThanOrEqual
 
 from pipeline.common.config import Settings
 from pipeline.common.iceberg import (
     BRONZE_ARROW_SCHEMA,
+    BRONZE_KEYS,
     BRONZE_TABLE,
     TICKER_ARROW_SCHEMA,
     TICKER_TABLE,
+    _upsert_rows,
     ensure_bronze_table,
     events_to_arrow,
     load_lake_catalog,
@@ -33,15 +37,15 @@ def _settings() -> Settings:
     return Settings(catalog_type="sql", glue_database=NAMESPACE)
 
 
-def _event(trade_id: int) -> TradeEvent:
-    now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+def _event(trade_id: int, at: datetime | None = None) -> TradeEvent:
+    event_time = at or datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
     return TradeEvent(
         symbol="XRPUSDT",
         trade_id=trade_id,
         price=Decimal("0.52130"),
         quantity=Decimal("150.5"),
-        event_time=now,
-        ingest_time=now,
+        event_time=event_time,
+        ingest_time=event_time,
         is_buyer_maker=False,
     )
 
@@ -121,6 +125,57 @@ def test_cross_replica_replay_does_not_duplicate_rows(tmp_path: Path) -> None:
     table = catalog.load_table(f"{NAMESPACE}.{BRONZE_TABLE}")
     assert table.scan().to_arrow().num_rows == 5
 
+
+def test_out_of_order_window_replay_appends_nothing(tmp_path: Path) -> None:
+    """An older window replayed after a newer one must still dedupe on itself."""
+    _, settings = _catalog(tmp_path)
+    writer = BronzeWriter(settings, tmp_path)
+    base = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+    early = [_event(trade_id, at=base) for trade_id in range(3)]
+    late = [_event(trade_id, at=base + timedelta(minutes=10)) for trade_id in range(3, 6)]
+    assert writer.write(late) == 3
+    assert writer.write(early) == 3
+    assert writer.write(early) == 0
+
+
+def test_batch_spanning_midnight_replays_without_duplicates(tmp_path: Path) -> None:
+    catalog, settings = _catalog(tmp_path)
+    writer = BronzeWriter(settings, tmp_path)
+    events = [
+        _event(1, at=datetime(2026, 1, 1, 23, 59, 59, tzinfo=UTC)),
+        _event(2, at=datetime(2026, 1, 2, 0, 0, 1, tzinfo=UTC)),
+    ]
+    assert writer.write(events) == 2
+    assert writer.write(events) == 0
+    assert catalog.load_table(f"{NAMESPACE}.{BRONZE_TABLE}").scan().to_arrow().num_rows == 2
+
+
+def test_upsert_scan_is_bounded_to_batch_event_time() -> None:
+    """Dedup reads the batch's range + margin, not the whole event day (ADR-031)."""
+    batch = events_to_arrow([_event(1)])
+    table = MagicMock()
+    refreshed = MagicMock()
+    table.refresh.return_value = refreshed
+    refreshed.scan.return_value.to_arrow.return_value = BRONZE_ARROW_SCHEMA.empty_table().select(
+        BRONZE_KEYS
+    )
+    margin = timedelta(seconds=60)
+
+    assert _upsert_rows(table, batch, BRONZE_KEYS, margin) == 1
+
+    time_window = refreshed.scan.call_args.kwargs["row_filter"].left
+    assert isinstance(time_window.left, GreaterThanOrEqual)
+    assert isinstance(time_window.right, LessThanOrEqual)
+    lower = datetime.fromtimestamp(time_window.left.value.value / 1_000_000, tz=UTC).replace(
+        tzinfo=None
+    )
+    upper = datetime.fromtimestamp(time_window.right.value.value / 1_000_000, tz=UTC).replace(
+        tzinfo=None
+    )
+    event_time = datetime(2026, 1, 1, 12, 0, 0)
+    assert lower == event_time - margin
+    assert upper == event_time + margin
+    assert upper - lower < timedelta(minutes=5)  # far less than a day
 
 
 def _ticker(event_time: datetime) -> TickerEvent:

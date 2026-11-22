@@ -116,13 +116,15 @@ A full refresh is a deliberate reconciliation step, not part of the normal loop.
 ## Operations tables
 
 Append-only, unpartitioned Iceberg tables in the same Glue database. They record
-observability, not business facts. Metrics append after the offset commit, so a
-crash may lose one row but replay does not duplicate it ([ADR-008](decisions.md#adr-008--ops-tables-live-in-the-tickstream-glue-database)).
+observability, not business facts. Metrics are aggregated per 15-minute window and
+append after the offset commit, so a crash may lose one window's row but replay
+does not duplicate it ([ADR-008](decisions.md#adr-008--ops-tables-live-in-the-tickstream-glue-database),
+[ADR-032](decisions.md#adr-032--aggregate-pipeline-metrics-and-start-the-window-before-observability)).
 
 | Table | One row per | Main columns |
 |---|---|---|
 | `quality_results` | GX run | `check_at`, `success`, window, rows scanned, failed expectations, duration |
-| `pipeline_metrics` | Consumer micro-batch | `collected_at`, `rows`, `max_event_time`, `lag_messages`, `commit_ms` |
+| `pipeline_metrics` | Consumer metrics window | `collected_at`, `rows`, `max_event_time`, `lag_messages`, `commit_ms` |
 | `integrity_results` | Whole-table check | `checked_at`, table, total rows, distinct keys, duplicates, duration |
 | `layer_counts` | Layer per health check | `collected_at`, `layer`, `row_count` |
 | `symbol_freshness` | Symbol per health check | `collected_at`, `symbol`, `max_event_time`, `freshness_seconds` |
@@ -179,5 +181,5 @@ FROM tickstream.bronze_trades;
 - **Archive:** T+1. The current UTC day is live-only until the next daily file.
 - **Operations tables:** append-only; not yet pruned. They grow slowly.
 
-Compaction matters because many 45-second commits create many small S3 objects.
+Compaction matters because many five-minute commits create many small S3 objects.
 The bill is driven more by request count than by stored bytes.

@@ -41,8 +41,20 @@ class Settings(BaseSettings):
     ws_stale_after_s: int = 60
 
     # Batching / scheduling
-    batch_interval_s: int = 45
-    batch_max_rows: int = 20_000
+    # File count scales with commits, not rows: every flush writes one Parquet
+    # file per (symbol, day) partition. Five-minute windows cut ~34k files/day to
+    # ~5k with no visible cost, because gold is only rebuilt every ~30 min
+    # (ADR-031). Tickers are 1 Hz and much wider, so they flush at a lower row cap.
+    batch_interval_s: int = 300
+    batch_max_rows: int = 50_000
+    ticker_batch_interval_s: int = 300
+    ticker_batch_max_rows: int = 20_000
+    # One pipeline_metrics row per window instead of one per flush (ADR-032).
+    metrics_interval_s: int = 900
+    # Extra event-time padding on the dedup scan. A duplicate key always carries
+    # the same event_time, so the batch's own range is sufficient; the margin is
+    # defensive cover for producer clock skew and late replays (ADR-031).
+    dedup_scan_margin_s: int = 3600
     freshness_max_lag_s: int = 300
     quality_interval_s: int = 600
     maintenance_every_n_runs: int = 72

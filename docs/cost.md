@@ -39,7 +39,7 @@ Athena cost.
 | Least-privilege IAM user | Active | Only the S3/Glue/Athena actions needed |
 | No costly services | Active | No Redshift, large instances, or managed Kafka |
 | Day + symbol partitions | Active | Athena reads a smaller slice |
-| Batched writes (45 s / 20k rows) | Active | Fewer requests than per-event writes |
+| Batched writes (5 min / 50k rows) | Active | Fewer requests than per-event writes |
 | Scheduled `OPTIMIZE` + `VACUUM` | Active | Controls file and snapshot count |
 | Local GX and integrity scans | Active | $0 Athena spend for quality checks |
 | S3 expiration/tiering rules | **Pending** | Athena results and old bronze still accumulate; only abort-incomplete-upload is configured |

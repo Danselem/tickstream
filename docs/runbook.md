@@ -203,7 +203,8 @@ the service image matches the current code.
 
    **Expected:** `batch_committed` shows `rows`, `lag_messages`, and `commit_ms`;
    `bronze_write` shows `appended` and `skipped`. `lag_messages` trends down. A
-   20k-row batch takes about a minute; a ~1M backlog takes about an hour.
+   50k-row batch takes a minute or two; a ~1M backlog drains in roughly half an
+   hour.
 
 3. Do not run `make maintenance` while draining. `OPTIMIZE` races the writer; it is
    usually harmless but wasteful and can produce commit retries.
@@ -460,7 +461,7 @@ dashboard still reads.
    docker logs tickstream-ticker-consumer
    ```
 
-   **Expected:** `batch_committed` at full-size batches roughly every 45 seconds,
+   **Expected:** `batch_committed` at full-size batches roughly every five minutes,
    not `rows=1`.
 
 3. **Verify** freshness:

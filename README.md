@@ -20,7 +20,7 @@ Iceberg; technical terms link to the [glossary](docs/glossary.md).
 |---|---|
 | Live scope | 7 USDT pairs: BTC, ETH, SOL, ADA, DOGE, LINK, AVAX |
 | Throughput | ~150–200 trades/s (~15M/day) + 1 Hz quote per symbol |
-| Freshness | Gold ≤ ~35 min (scheduler cadence); quotes ≤ ~1 min |
+| Freshness | Gold ≤ ~35 min (scheduler cadence); quotes ≤ ~5 min (batch window) |
 | Quality | 118 offline tests; a Great Expectations gate blocks the scheduled SQL build |
 | dbt | 128 nodes: 14 SQL models + 114 data tests; core columns documented |
 | Serving | 20 charts / 10 datasets across **Market** and **Pipeline health** |
@@ -39,7 +39,7 @@ Iceberg; technical terms link to the [glossary](docs/glossary.md).
 flowchart LR
   B[Binance] --> P[producers]
   P --> K[(Kafka)]
-  K --> C[consumers<br/>45 s / 20k batches]
+  K --> C[consumers<br/>5 min / 50k batches]
   C --> BR[(bronze<br/>raw Iceberg)]
   BA[Binance archives] -.-> BK[(bronze_klines)]
   BR --> Q{quality checks}
@@ -92,12 +92,13 @@ Full steps: [runbook](docs/runbook.md#kline-backfill-history-for-charts-adr-026)
   watchdog forces a reconnect when the socket stays open without messages
   ([ADR-025](docs/decisions.md#adr-025--treat-a-silent-websocket-as-dead-message-watchdog),
   [ADR-028](docs/decisions.md#adr-028--explicit-symbolpartition-routing-for-tradesraw)).
-- **Land.** Consumers group events into 45-second or 20k-row batches. They scan
-  only the relevant day/symbol data, append trade keys that are not already
-  present, and save their Kafka position (offset) only after the Iceberg write
-  succeeds
+- **Land.** Consumers group events into five-minute or 50k-row batches (tickers
+  cap at 20k). They scan only the batch's event-time range and symbols, append
+  trade keys that are not already present, and save their Kafka position (offset)
+  only after the Iceberg write succeeds
   ([ADR-013](docs/decisions.md#adr-013--bronze-write-path-pruned-scan-merge-transient-retry-s3-timeouts),
-  [ADR-030](docs/decisions.md#adr-030--start-the-batch-window-after-the-whole-flush)).
+  [ADR-031](docs/decisions.md#adr-031--five-minute-micro-batches-with-a-batch-scoped-dedup-scan),
+  [ADR-032](docs/decisions.md#adr-032--aggregate-pipeline-metrics-and-start-the-window-before-observability)).
 - **Check.** Great Expectations scans the recent window locally, so the check adds
   no Athena spend. A failed suite stops the scheduled dbt build. A whole-table
   duplicate check runs every 72 cycles as a backstop

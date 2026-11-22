@@ -41,7 +41,7 @@ are limits and scale work, not missing core pieces. Terms are in the
 Binance WebSocket
   → producer (validate, reconnect, key by symbol)
   → Kafka trades.raw / ticker.raw
-  → consumer (45 s or 20k rows)
+  → consumer (5 min or 50k rows)
   → bronze Iceberg on S3 + Glue
   → GX + integrity + health checks
   → dbt on Athena (staging → silver → gold)
@@ -92,7 +92,9 @@ More detail: [architecture](docs/architecture.md) and
 - The catalog is configurable: `glue` for real runs, `sql` for offline tests.
 
 Key settings: `TICKSTREAM_SYMBOLS`, `TICKSTREAM_SYMBOL_PARTITIONS`,
-`TICKSTREAM_BATCH_INTERVAL_S=45`, `TICKSTREAM_BATCH_MAX_ROWS=20000`,
+`TICKSTREAM_BATCH_INTERVAL_S=300`, `TICKSTREAM_BATCH_MAX_ROWS=50000`,
+`TICKSTREAM_TICKER_BATCH_INTERVAL_S=300`, `TICKSTREAM_TICKER_BATCH_MAX_ROWS=20000`,
+`TICKSTREAM_METRICS_INTERVAL_S=900`, `TICKSTREAM_DEDUP_SCAN_MARGIN_S=3600`,
 `TICKSTREAM_FRESHNESS_MAX_LAG_S=300`, `TICKSTREAM_MAINTENANCE_EVERY_N_RUNS=72`.
 
 ### Producers
@@ -114,14 +116,15 @@ Key settings: `TICKSTREAM_SYMBOLS`, `TICKSTREAM_SYMBOL_PARTITIONS`,
 - Manual commits, `auto.offset.reset=earliest` (replay from the oldest message if
   there is no saved position), cooperative-sticky assignment (rebalances move only
   the partitions that need to move), and commit-on-revoke.
-- A batch flushes at 45 seconds or 20,000 rows. The next window starts only after
-  write + commit + best-effort metrics, so a slow step cannot create one-row
-  batches (ADR-014/030).
+- A batch flushes at five minutes or 50,000 rows (tickers: 20,000). The next
+  window starts immediately after write + commit, before lag and best-effort
+  metrics, so a slow step cannot create one-row batches (ADR-014/032).
 - Before the dedup scan, the consumer refreshes its Iceberg table handle so it
   sees writes from other replicas (ADR-015).
-- Bronze merge: scan only the batch's day/symbol partitions, check which
-  `(symbol, trade_id)` keys already exist, and append only new rows. A full replay
-  appends zero rows (ADR-013).
+- Bronze merge: scan only the batch's event-time range plus a margin and its
+  symbols, check which `(symbol, trade_id)` keys already exist with an Arrow
+  anti-join, and append only new rows. A full replay appends zero rows
+  (ADR-013/031).
 
 ### Quality and scheduler
 

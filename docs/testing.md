@@ -108,7 +108,7 @@ so a failed test stops the build before the table is treated as ready.
 | 20,000-row stale replay | 2 appended, 19,998 skipped |
 | Injected GX failure | Exit 1; dbt skipped |
 | Archive backfill | 846,720 checksum-verified rows |
-| Ticker stream | ~5–7 messages/s; full 45 s batches, not one-row batches |
+| Ticker stream | ~5–7 messages/s; full five-minute batches, not one-row batches |
 | Dashboard | 20 charts / 10 datasets read live Athena rows |
 
 These checks need the running stack or AWS and are run manually. CI cannot prove

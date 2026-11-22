@@ -16,7 +16,7 @@ Technical terms are defined in the [glossary](glossary.md).
 flowchart LR
     B[Binance<br/>trades + 1 Hz quotes] --> P[producer<br/>validate + reconnect]
     P --> K[(Kafka<br/>replayable queue)]
-    K --> C[consumer<br/>45 s or 20k rows]
+    K --> C[consumer<br/>5 min or 50k rows]
     C --> BR[(bronze<br/>raw Iceberg)]
     B -. 1-minute archive .-> BK[(bronze_klines)]
     BR --> Q{quality checks}
@@ -48,10 +48,11 @@ Example: a BTCUSDT sell at `12:00:00.123Z`.
 3. **Kafka stores it.** The message is available for replay for seven days. The
    producer waits for all in-sync replicas (`acks=all`) before considering the send
    complete.
-4. **A consumer batches it.** The BTC consumer collects until 45 seconds pass or
-   20,000 rows arrive. It refreshes its Iceberg table handle so it sees other
-   replicas' writes, scans only the relevant day and symbol partitions, and checks
-   whether `(BTCUSDT, trade_id)` already exists.
+4. **A consumer batches it.** The BTC consumer collects until five minutes pass or
+   50,000 rows arrive (tickers cap at 20,000). It refreshes its Iceberg table handle
+   so it sees other replicas' writes, scans only the batch's event-time range (plus
+   a one-hour margin) and symbols, and checks whether `(BTCUSDT, trade_id)` already
+   exists. The dedup is an Arrow anti-join, so the work is batch-sized.
 5. **Bronze gets one row.** If the key is new, the row is appended. If it is a
    replay, nothing is appended. Only after the Iceberg commit does the consumer
    save its Kafka offset. If it crashes before that, Kafka replays the batch.

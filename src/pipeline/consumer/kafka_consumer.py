@@ -10,8 +10,10 @@ def build_consumer(
 ) -> Consumer:
     """At-least-once consumer: no auto-commit, earliest on first start.
 
-    max.poll.interval.ms is 10 min (not the 5 min default): big backlog batches +
-    S3 retry storms must fit inside the poll window or the group thrashes (Oct 2026).
+    max.poll.interval.ms is 15 min (not the 5 min default): big backlog batches +
+    S3 retry storms must fit inside the poll window or the group thrashes (Oct
+    2026). The window length does not count — the loop keeps polling while it
+    fills — but a 50k-row flush, its retries and the commit do.
 
     cooperative-sticky (ADR-015): with 3 replicas the group rebalances on deploys
     and scale changes. The cooperative protocol keeps a replica's non-revoked
@@ -25,7 +27,7 @@ def build_consumer(
             "group.id": group or settings.consumer_group,
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",
-            "max.poll.interval.ms": 600_000,
+            "max.poll.interval.ms": 900_000,
             "partition.assignment.strategy": "cooperative-sticky",
             "client.id": f"tickstream-{(group or settings.consumer_group)}",
         }

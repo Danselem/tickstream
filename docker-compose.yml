@@ -2,10 +2,19 @@
 # Everything except Kafka runs the same image with a different command.
 # AWS credentials reach containers via env_file (.env, gitignored).
 
+# Bounded container logs: the default json-file driver grows without limit and
+# a long-running producer can fill the host disk.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   kafka:
     image: apache/kafka:4.2.0
     container_name: tickstream-kafka
+    logging: *default-logging
     ports:
       - "9092:9092" # EXTERNAL listener for host processes (uv run, tests)
     environment:
@@ -35,6 +44,8 @@ services:
     build: .
     container_name: tickstream-producer
     command: ["python", "-m", "pipeline.producer"]
+    logging: *default-logging
+    stop_grace_period: 60s
     env_file: [".env"]
     environment:
       TICKSTREAM_KAFKA_BOOTSTRAP: kafka:19092
@@ -48,6 +59,8 @@ services:
     build: .
     container_name: tickstream-ticker-producer
     command: ["python", "-m", "pipeline.producer.ticker"]
+    logging: *default-logging
+    stop_grace_period: 60s
     env_file: [".env"]
     environment:
       TICKSTREAM_KAFKA_BOOTSTRAP: kafka:19092
@@ -64,6 +77,11 @@ services:
     command: ["python", "-m", "pipeline.consumer"]
     deploy:
       replicas: 3
+    logging: *default-logging
+    # A 50k-row flush plus S3 retries must finish before SIGKILL. The final
+    # partial window is written and committed on SIGTERM, so the grace period
+    # has to cover a full write, not just process teardown.
+    stop_grace_period: 120s
     env_file: [".env"]
     environment:
       TICKSTREAM_KAFKA_BOOTSTRAP: kafka:19092
@@ -78,6 +96,8 @@ services:
     container_name: tickstream-ticker-consumer
     # 1 Hz per symbol: one replica drains all 3 partitions easily.
     command: ["python", "-m", "pipeline.consumer.ticker"]
+    logging: *default-logging
+    stop_grace_period: 120s
     env_file: [".env"]
     environment:
       TICKSTREAM_KAFKA_BOOTSTRAP: kafka:19092
@@ -91,6 +111,9 @@ services:
     build: .
     container_name: tickstream-scheduler
     command: ["python", "-m", "pipeline.scheduler"]
+    logging: *default-logging
+    # A dbt build or OPTIMIZE can be in flight at shutdown; let it finish.
+    stop_grace_period: 120s
     env_file: [".env"]
     environment:
       AWS_REGION: ${TICKSTREAM_AWS_REGION:-us-east-1}
@@ -104,6 +127,7 @@ services:
     container_name: tickstream-superset
     ports:
       - "8088:8088"
+    logging: *default-logging
     env_file: [".env"]
     environment:
       AWS_REGION: ${TICKSTREAM_AWS_REGION:-us-east-1}

@@ -17,7 +17,7 @@ from pyiceberg.expressions import (
     BooleanExpression,
     EqualTo,
     GreaterThanOrEqual,
-    LessThan,
+    LessThanOrEqual,
     Or,
     Reference,
 )
@@ -238,11 +238,22 @@ def events_to_arrow(events: list[TradeEvent]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=BRONZE_ARROW_SCHEMA)
 
 
-def _upsert_rows(table: Table, batch: pa.Table, key_columns: list[str]) -> int:
-    """Append only rows whose key tuple is absent from the batch's partition scope.
+def _upsert_rows(
+    table: Table,
+    batch: pa.Table,
+    key_columns: list[str],
+    scan_margin: timedelta = timedelta(0),
+) -> int:
+    """Append only rows whose key tuple is absent from the batch's event-time scope.
 
     Shared by trades `(symbol, trade_id)` and tickers `(symbol, event_time)`.
     Replays append nothing; no empty commit is made.
+
+    The scan is bounded to the batch's own event-time range plus ``scan_margin``,
+    not the whole day: a duplicate key by definition carries the same event_time
+    as the incoming row, so rows outside that range cannot collide (ADR-031).
+    Manifest pruning then reads a handful of files per flush instead of most of
+    the day.
     """
     # Each consumer replica caches its own Table handle and only sees its OWN
     # appends in place. Refresh first so this writer also sees rows committed by
@@ -253,44 +264,63 @@ def _upsert_rows(table: Table, batch: pa.Table, key_columns: list[str]) -> int:
     symbols = pc.unique(batch.column("symbol")).to_pylist()
     lo = pc.min(batch.column("event_time")).as_py()
     hi = pc.max(batch.column("event_time")).as_py()
-    day_lo = datetime(lo.year, lo.month, lo.day)
-    day_hi = datetime(hi.year, hi.month, hi.day) + timedelta(days=1)
     time_window = And(
-        left=GreaterThanOrEqual(term=Reference("event_time"), value=literal(day_lo)),
-        right=LessThan(term=Reference("event_time"), value=literal(day_hi)),
+        left=GreaterThanOrEqual(term=Reference("event_time"), value=literal(lo - scan_margin)),
+        right=LessThanOrEqual(term=Reference("event_time"), value=literal(hi + scan_margin)),
     )
     equalities = [EqualTo(term=Reference("symbol"), value=literal(symbol)) for symbol in symbols]
     symbol_match: BooleanExpression = equalities[0]
     for extra in equalities[1:]:
         symbol_match = Or(left=symbol_match, right=extra)
     scope = And(left=time_window, right=symbol_match)
-    existing = table.scan(row_filter=scope, selected_fields=tuple(key_columns)).to_arrow()
-    have = set(zip(*(existing.column(column).to_pylist() for column in key_columns), strict=True))
-    seen: set[tuple[object, ...]] = set()
-    keep: list[int] = []
-    for i, row in enumerate(batch.to_pylist()):
-        key = tuple(row[column] for column in key_columns)
-        if key not in have and key not in seen:
-            seen.add(key)
-            keep.append(i)
-    if not keep:
+    existing_keys = (
+        table.scan(row_filter=scope, selected_fields=tuple(key_columns))
+        .to_arrow()
+        .select(key_columns)
+    )
+    # Iceberg's scan yields `large_string` for string columns; the batch is built
+    # with `string`. Arrow joins require identical types, so normalise to the
+    # batch's key schema.
+    key_schema = pa.schema([batch.schema.field(name) for name in key_columns])
+    existing_keys = existing_keys.cast(key_schema)
+
+    # Deduplicate within the batch first (the same key can arrive twice in one
+    # window), keeping the first occurrence, then anti-join existing keys in
+    # Arrow. Both operations are batch-sized, not table-sized.
+    indexed = batch.append_column("__row_index", pa.array(range(batch.num_rows), type=pa.int64()))
+    first_occurrence = indexed.group_by(key_columns, use_threads=False).aggregate(
+        [("__row_index", "min")]
+    )
+    deduped = batch.take(first_occurrence.column("__row_index_min"))
+    new_keys = deduped.select(key_columns).join(
+        existing_keys, keys=key_columns, join_type="left anti"
+    )
+    keep = (
+        deduped.join(new_keys, keys=key_columns, join_type="inner")
+        .select(batch.column_names)
+        # Join output marks every field nullable; the Iceberg schema is required.
+        .cast(batch.schema)
+    )
+    if keep.num_rows == 0:
         return 0
-    table.append(batch.take(keep))
-    return len(keep)
+    table.append(keep)
+    return int(keep.num_rows)
 
 
-def upsert_events(table: Table, events: list[TradeEvent]) -> int:
+def upsert_events(
+    table: Table, events: list[TradeEvent], scan_margin: timedelta = timedelta(0)
+) -> int:
     """Idempotent trade micro-batch write, returning rows appended. Replays are safe.
 
     Mechanism (Oct 2026, ADR-013): ``table.upsert`` does a Python-side
     full-table merge — O(table) per batch, 20+ min at 300k rows. Instead, scan
-    only the batch's partition scope (day range × symbols; manifest pruning
-    does the work), anti-join keys in Arrow/Python (batch-sized), and append
-    only genuinely new rows. A full replay appends nothing (no empty commit).
+    only the batch's event-time range (× symbols; manifest pruning does the
+    work), anti-join keys in Arrow (batch-sized), and append only genuinely new
+    rows. A full replay appends nothing (no empty commit).
     """
     if not events:
         raise ValueError("refusing to write an empty batch")
-    return _upsert_rows(table, events_to_arrow(events), BRONZE_KEYS)
+    return _upsert_rows(table, events_to_arrow(events), BRONZE_KEYS, scan_margin)
 
 
 def tickers_to_arrow(events: list[TickerEvent]) -> pa.Table:
@@ -318,11 +348,13 @@ def tickers_to_arrow(events: list[TickerEvent]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=TICKER_ARROW_SCHEMA)
 
 
-def upsert_tickers(table: Table, events: list[TickerEvent]) -> int:
+def upsert_tickers(
+    table: Table, events: list[TickerEvent], scan_margin: timedelta = timedelta(0)
+) -> int:
     """Idempotent ticker micro-batch write on (symbol, event_time); replays are safe."""
     if not events:
         raise ValueError("refusing to write an empty batch")
-    return _upsert_rows(table, tickers_to_arrow(events), TICKER_KEYS)
+    return _upsert_rows(table, tickers_to_arrow(events), TICKER_KEYS, scan_margin)
 
 
 QUALITY_RESULTS_ARROW_SCHEMA = pa.schema(

@@ -32,7 +32,7 @@ choice was made. You do not need to read this glossary front to back.
 | **Consumer group** | Consumers that share partitions and coordinate who reads what. | Three trade consumers split the work without reading the same partition twice. |
 | **Lag** | Messages waiting to be processed (latest offset minus committed offset). | The main early warning that the consumer is falling behind. |
 | **Retention** | How long Kafka keeps messages. | Seven days allows a replay after a short outage. |
-| **Micro-batch** | Group many events and write them once, rather than one write per event. | Limits S3 requests and small files: 45 seconds or 20,000 rows, whichever comes first. |
+| **Micro-batch** | Group many events and write them once, rather than one write per event. | Limits S3 requests and small files: five minutes or 50,000 rows (tickers 20,000), whichever comes first. |
 | **Anti-join** | Keep only rows whose key is not already present in the target. | Bronze uses it to append new `(symbol, trade_id)` rows and skip replays. |
 | **Lookback** | A fixed amount of recent time a model re-reads to catch late data. | Silver re-reads 2 hours; gold re-reads 30 minutes by default. |
 | **At-least-once** | A message may be delivered more than once, but should not be lost. | Replays are expected, so every write must tolerate seeing the same event again. |

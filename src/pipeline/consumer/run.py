@@ -5,17 +5,25 @@ import time
 
 from confluent_kafka import Consumer, TopicPartition
 
-from pipeline.common.config import get_settings
+from pipeline.common.config import Settings, get_settings
 from pipeline.common.logging import configure_logging, get_logger
 from pipeline.common.models import BatchReport, TickerEvent, TradeEvent
 from pipeline.common.retry import with_transient_retry
 from pipeline.consumer.batcher import Batcher
 from pipeline.consumer.bronze_writer import BronzeWriter, TickerWriter
 from pipeline.consumer.kafka_consumer import build_consumer
-from pipeline.consumer.metrics import consumer_lag
+from pipeline.consumer.metrics import MetricsAccumulator, consumer_lag
 from pipeline.consumer.ops_writer import OpsWriter
 
 logger = get_logger("consumer")
+
+
+def build_batcher(settings: Settings, stream: str) -> Batcher[TradeEvent] | Batcher[TickerEvent]:
+    """Per-stream batching. Tickers are 14-column 1 Hz snapshots, so their row
+    cap is lower even though both streams share the same five-minute window."""
+    if stream == "ticker":
+        return Batcher(settings.ticker_batch_max_rows, float(settings.ticker_batch_interval_s))
+    return Batcher(settings.batch_max_rows, float(settings.batch_interval_s))
 
 
 def main(stream: str = "trades") -> None:
@@ -34,9 +42,8 @@ def main(stream: str = "trades") -> None:
         writer = with_transient_retry(lambda: BronzeWriter(settings), action="bronze_ensure")
     ops = with_transient_retry(lambda: OpsWriter(settings), action="ops_ensure")
     consumer = build_consumer(settings, topic=topic, group=group)
-    batcher: Batcher[TradeEvent] | Batcher[TickerEvent] = Batcher(
-        settings.batch_max_rows, float(settings.batch_interval_s)
-    )
+    batcher = build_batcher(settings, stream)
+    accumulator = MetricsAccumulator(float(settings.metrics_interval_s))
 
     running = True
 
@@ -44,35 +51,41 @@ def main(stream: str = "trades") -> None:
         nonlocal running
         running = False
 
-    def _flush() -> None:
-        batch = batcher.drain()
-        if not batch:
+    def _flush_metrics() -> None:
+        report = accumulator.drain()
+        if report is None:
             return
-        started = time.monotonic()
-        writer.write(batch)  # type: ignore[arg-type]
-        consumer.commit(asynchronous=False)
-        elapsed_ms = (time.monotonic() - started) * 1000
-        max_event_time = max(event.event_time for event in batch)
-        report = BatchReport(
-            rows=len(batch),
-            max_event_time=max_event_time,
-            lag_messages=consumer_lag(consumer),
-            commit_ms=elapsed_ms,
-        )
-        # Metrics go after the commit: real lag/commit_ms values. A crash in this
-        # window loses one metrics row (gap, never a dup); bronze is unaffected.
         # Metrics must never break the data path: a failed append is logged and
         # skipped (observability degrades; the batch stays committed).
         try:
             ops.append_metrics(report)
         except Exception as exc:  # noqa: BLE001 — observability is best-effort
             logger.warning("metrics_append_failed", error=str(exc))
-        # Start the next window only AFTER every blocked step (Metrics appends
-        # can take tens of seconds under concurrent commits). Otherwise the new
-        # window is already expired when polling resumes and the first message
-        # flushes alone — the Oct 2026 1-row stall that grew lag without bound.
-        batcher.start_window(time.monotonic())
-        logger.info("batch_committed", **report.model_dump(mode="json"))
+
+    def _flush() -> None:
+        batch = batcher.drain()
+        if batch:
+            started = time.monotonic()
+            writer.write(batch)  # type: ignore[arg-type]
+            consumer.commit(asynchronous=False)
+            elapsed_ms = (time.monotonic() - started) * 1000
+            max_event_time = max(event.event_time for event in batch)
+            # Start the next window BEFORE any observability I/O. Lag reads and
+            # metrics appends can block for seconds under concurrent commits;
+            # doing them first left the new window already expired, so the next
+            # message flushed alone (the Oct 2026 1-row stall).
+            batcher.start_window(time.monotonic())
+            report = BatchReport(
+                rows=len(batch),
+                max_event_time=max_event_time,
+                lag_messages=consumer_lag(consumer),
+                commit_ms=elapsed_ms,
+            )
+            accumulator.add(report)
+            logger.info("batch_committed", **report.model_dump(mode="json"))
+        # Aggregate off the hot path: one ops row per `metrics_interval_s`.
+        if accumulator.should_flush(time.monotonic()):
+            _flush_metrics()
 
     def _on_revoke(_consumer: Consumer, partitions: list[TopicPartition]) -> None:
         # Commit the in-flight window before the new owner takes these partitions
@@ -122,6 +135,7 @@ def main(stream: str = "trades") -> None:
             _flush()
 
     _flush()  # final partial window
+    _flush_metrics()  # final partial metrics window
     consumer.close()
     logger.info("consumer_stopped")
 
