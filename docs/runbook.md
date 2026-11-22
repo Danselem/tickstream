@@ -62,10 +62,10 @@ yet.
 3. Prove the offline code path before touching AWS.
 
    ```bash
-   make lint typecheck test
+   make check
    ```
 
-   **Expected:** Ruff and mypy pass, `118 passed, 1 deselected`.
+   **Expected:** Ruff, `ruff format --check`, and mypy pass; `150 passed, 1 deselected`.
 
 4. Create the remote state backend once.
 

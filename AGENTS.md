@@ -31,9 +31,9 @@ docs/                                      architecture, data model, testing, AD
 ```
 
 ## Commands (the Makefile is the only entry point; add targets there)
-`make install` | `make up` | `make down` | `make lint` | `make format` | `make typecheck` | `make test` | `make quality` | `make dbt-build` | `make infra-plan` | `make infra-apply`
+`make install` | `make up` | `make down` | `make lint` | `make format` | `make typecheck` | `make test` | `make check` | `make quality` | `make dbt-build` | `make infra-plan` | `make infra-apply`
 
-Run `make lint typecheck test` before finishing any task.
+Run `make check` before finishing any task.
 
 ## Tooling rules
 - Python 3.12. Dependencies managed only with `uv` (`uv add`, `uv sync`, commit `uv.lock`). Never use pip directly.

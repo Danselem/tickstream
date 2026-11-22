@@ -135,7 +135,8 @@ Retention stays off until `TICKSTREAM_BRONZE_RETENTION_DAYS` is set (ADR-037).
 - A failed suite writes evidence and blocks dbt; the quality window does not
   advance.
 - Every 36 cycles: whole-table duplicate check over bronze keys, per-layer row
-  counts, per-symbol freshness, and `OPTIMIZE` + `VACUUM` on the five core tables.
+  counts, per-symbol freshness, and `OPTIMIZE` + `VACUUM` on every maintained
+  table (medallion and ops).
 - The scheduler has `--once` style targets for manual quality, integrity, health,
   dbt, and maintenance runs.
 
@@ -233,7 +234,7 @@ rewritten.
 
 ```bash
 make install
-make lint typecheck test
+make check
 make up
 make quality
 make dbt-build

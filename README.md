@@ -71,7 +71,7 @@ after apply.
 cp .env.example .env                    # fill in region, bucket, Superset values
 openssl rand -hex 32                    # SUPERSET_SECRET_KEY
 make install
-make lint typecheck test                # offline; integration is opt-in
+make check                              # lint + format + types + offline tests
 make infra-bootstrap                    # one-time state backend
 make infra-plan ALERT_EMAIL=you@example.com
 make infra-apply                        # explicit human approval required

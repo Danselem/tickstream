@@ -91,7 +91,7 @@ Freshness uses the newest event time compared with now.
 | dbt | SQL models on Athena | Build and test silver/gold | Gold stays at the last good build |
 | Superset | Dashboard on Athena | Read gold and ops tables | Charts stop updating; ingestion is unaffected |
 | Archive backfill | Offline Python loader | Load Binance 1-minute klines | Charts lack history; live data is unaffected |
-| Maintenance | Athena `OPTIMIZE` + `VACUUM` on five core tables | Merge files, remove old snapshots | File count and request cost grow |
+| Maintenance | Athena `OPTIMIZE` + `VACUUM` on medallion and ops tables | Merge files, remove old snapshots | File count and request cost grow |
 
 ## Data contracts
 

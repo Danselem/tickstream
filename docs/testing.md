@@ -19,7 +19,7 @@ Terms such as *dbt test*, *GX*, and *checkpoint* are defined in the
 
 | Command | What it runs | Success looks like |
 |---|---|---|
-| `make lint format-check typecheck test` | Ruff, mypy, 150 offline unit tests | Exit 0; 150 passed, 1 deselected |
+| `make check` | Ruff, `ruff format --check`, mypy, 150 offline unit tests | Exit 0; 150 passed, 1 deselected |
 | `RUN_KAFKA_TESTS=1 uv run pytest -m integration` | One producer → Kafka → consumer roundtrip | Exit 0 against `localhost:9092` |
 | `make quality` | GX suites over the live trade and quote windows | A report with all expectations green |
 | `make integrity` | Whole-table duplicate check | `duplicates = 0` |
