@@ -48,7 +48,7 @@ flowchart LR
   Q -->|fail| X[stop this cycle]
   DBT --> S[Superset<br/>20 charts]
   SCH[scheduler<br/>~30–35 min] --> Q
-  SCH -. every 72 cycles .-> M[compact + clean]
+  SCH -. every 36 cycles .-> M[compact + clean]
 ```
 
 Bronze holds raw trades and quotes plus T+1 archive klines. The unified candle view
@@ -81,7 +81,8 @@ make up                                 # dashboard at http://localhost:8088
 
 **First run:** quotes arrive within a minute or two; gold and the Market charts
 populate after the first quality → dbt cycle (~30–35 min). For chart history, stop
-the scheduler, run `make backfill FORCE=1`, then `make dbt-build`, and restart it.
+the scheduler, run `make backfill FORCE=1`, then `make dbt-build-unsafe`, and
+restart it.
 Full steps: [runbook](docs/runbook.md#kline-backfill-history-for-charts-adr-026).
 `make help` lists every target; `tofu destroy` requires approval.
 
@@ -101,19 +102,22 @@ Full steps: [runbook](docs/runbook.md#kline-backfill-history-for-charts-adr-026)
   [ADR-032](docs/decisions.md#adr-032--aggregate-pipeline-metrics-and-start-the-window-before-observability)).
 - **Check.** Great Expectations scans the recent window locally, so the check adds
   no Athena spend. A failed suite stops the scheduled dbt build. A whole-table
-  duplicate check runs every 72 cycles as a backstop
+  duplicate check runs every 36 cycles as a backstop
   ([ADR-002](docs/decisions.md#adr-002--great-expectations-validates-a-local-pyiceberg-scan),
   [ADR-016](docs/decisions.md#adr-016--whole-table-integrity-check-on-the-maintenance-cadence)).
-  The scheduler runs GX first; `make dbt-build` alone skips GX, so run
-  `make quality` first for a manual live build.
+  The scheduler runs GX first, and `make dbt-build` now depends on `make quality`
+  too; `make dbt-build-unsafe` is the deliberate bypass for a backfill.
 - **Model.** dbt builds incremental, target-anchored candles, VWAP, volatility,
   summaries, and top-of-book microstructure. Windows start from the newest row in
   the target, so a skipped run catches up instead of leaving a hole
   ([ADR-024](docs/decisions.md#adr-024--incremental-windows-anchor-on-the-target-with-overridable-lookbacks),
   [ADR-026](docs/decisions.md#adr-026--archive-1m-klines-backfill-for-chart-history-bronze_klines)).
 - **Serve and maintain.** Superset is provisioned through its REST API, so the
-  dashboard is reproducible. `OPTIMIZE` and `VACUUM` run every 72 cycles
-  ([ADR-011](docs/decisions.md#adr-011--superset-dashboard-as-code-via-a-rest-provision-script)).
+  dashboard is reproducible. `OPTIMIZE` and `VACUUM` run every 36 cycles over the
+  medallion and ops tables; bronze retention is available but off by default
+  ([ADR-011](docs/decisions.md#adr-011--superset-dashboard-as-code-via-a-rest-provision-script),
+  [ADR-036](docs/decisions.md#adr-036--compact-ops-tables-and-pace-the-scheduler-at-a-fixed-rate),
+  [ADR-037](docs/decisions.md#adr-037--bronze-retention-is-opt-in-via-iceberg-delete--vacuum)).
 
 ## Documentation
 

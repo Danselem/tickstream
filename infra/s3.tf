@@ -43,4 +43,21 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
       days_after_initiation = 7
     }
   }
+
+  # Only Athena query output is safe to expire: it is disposable scratch data.
+  # NEVER add an expiration rule for bronze/, silver/, gold/, or dbt/: deleting
+  # an Iceberg data or manifest file behind the catalog's back corrupts the table.
+  # Data volume is controlled by Iceberg DELETE + VACUUM (ADR-037), not S3 expiry.
+  rule {
+    id     = "expire-athena-results"
+    status = "Enabled"
+
+    filter {
+      prefix = "athena-results/"
+    }
+
+    expiration {
+      days = 7
+    }
+  }
 }

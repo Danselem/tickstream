@@ -128,6 +128,12 @@ does not duplicate it ([ADR-008](decisions.md#adr-008--ops-tables-live-in-the-ti
 | `integrity_results` | Whole-table check | `checked_at`, table, total rows, distinct keys, duplicates, duration |
 | `layer_counts` | Layer per health check | `collected_at`, `layer`, `row_count` |
 | `symbol_freshness` | Symbol per health check | `collected_at`, `symbol`, `max_event_time`, `freshness_seconds` |
+| `malformed_events` | Dropped payload | `dropped_at`, topic, partition, offset, error, raw payload |
+
+The ops tables are append-only and unpartitioned. The scheduler compacts them on
+the maintenance cadence; otherwise each append leaves a small file (ADR-036).
+Bronze retention is opt-in and, when enabled, uses Iceberg `DELETE` followed by
+`VACUUM` — never an S3 expiry rule, which would leave dangling metadata (ADR-037).
 
 ## Keys and partitions
 

@@ -126,13 +126,15 @@ Use `make help` for the full list.
 | `make down` | Stop the stack without deleting volumes | Containers stopped; data remains |
 | `make logs` | Follow service logs | JSON log lines with no repeating errors |
 | `make quality` | Run GX once | All expectations pass; report written |
-| `make dbt-build` | Build and test all dbt models; this target does not run GX | 128 nodes pass |
+| `make dbt-build` | Run GX, then build and test all dbt models | Quality passes; 66 dbt nodes pass |
+| `make dbt-build-unsafe` | Build and test dbt without GX (backfill/recovery) | 66 dbt nodes pass |
 | `make integrity` | Whole-table duplicate check | `duplicates = 0` |
 | `make health` | Row counts and freshness snapshot | New rows in `layer_counts` and `symbol_freshness` |
-| `make maintenance` | `OPTIMIZE` + `VACUUM` the five core tables | Completed or a retryable commit error |
+| `make maintenance` | `OPTIMIZE` + `VACUUM` every maintained table | Completed or a retryable commit error |
 | `make compact TABLES=...` | Compact a narrower table list | File count falls |
 | `make superset` | Re-run dashboard provisioning | Chart count stable; no duplicates |
-| `make test` | Offline unit tests | 118 passed, 1 deselected |
+| `make test` | Offline unit tests | 150 passed, 1 deselected |
+| `make check` | lint + format check + types + offline tests | Exit 0 |
 
 **Images are baked, not mounted.** A code change needs a rebuild:
 
@@ -162,7 +164,8 @@ The form `docker compose logs consumer-1` does not exist.
 After changing `TICKSTREAM_SYMBOLS` or `provision.py`, rebuild Superset and run
 `make superset`. The target runs the script baked into the image, not the host
 file. If charts are empty after boot, wait for the first GX → dbt cycle, or run
-`make quality && make dbt-build` for a manual build.
+`make dbt-build` (which runs GX first) for a manual build; use
+`make dbt-build-unsafe` only when the gate itself must be bypassed.
 
 ## Incident triage
 
@@ -171,10 +174,12 @@ offsets.
 
 | Symptom | First check | Fix |
 |---|---|---|
-| Consumer restarts every few minutes; `curlCode: 28`; lag and rebalances | `docker compose logs consumer`; count retries | Transient-only retry, longer S3 timeouts, 10-minute poll interval |
-| `batch_committed` shows `rows=1`; offset moves by 1; `max_event_time` frozen | `docker logs tickstream-consumer-1`; look for `batch_committed` | Restart a stuck replica; otherwise check `_flush()` ordering (ADR-014/030). Reset the window only at the end of the flush |
+| Consumer restarts every few minutes; `curlCode: 28`; lag and rebalances | `docker compose logs consumer`; count retries | Transient-only retry, longer S3 timeouts, 15-minute poll interval |
+| `batch_committed` shows `rows=1`; offset moves by 1; `max_event_time` frozen | `docker logs tickstream-consumer-1`; look for `batch_committed` | Restart a stuck replica; otherwise check `_flush()` ordering (ADR-014/032). The window starts right after write + commit |
+| Log shows `lag_alert` or `freshness_alert` | `docker logs tickstream-consumer-1`; compare with `pipeline_metrics` | Lag: check consumer health and partition balance. Freshness: check the producer/WebSocket. Thresholds are `TICKSTREAM_LAG_ALERT_MESSAGES` / `TICKSTREAM_INGEST_LAG_ALERT_S` (0 disables) |
+| Log shows `dropping_malformed_event` | `SELECT * FROM tickstream.malformed_events ORDER BY dropped_at DESC LIMIT 20` | Inspect the payload and error. A schema change usually needs a producer/model update; the rows are the record of what was lost (ADR-035) |
 | Lag is uneven or not draining | `docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:19092 --describe --group bronze-writer` | Symbols are pinned: BTC→1, ETH/DOGE/LINK→2, SOL/ADA/AVAX→0. Rebalance the map if the mix changed. Never scale above 3 |
-| Kafka broker died (exit 137, host outage) | `docker compose up -d kafka`; check the `kafka-data` volume | Backlog drains at ~20k/batch; freshness heals once fresh timestamps commit |
+| Kafka broker died (exit 137, host outage) | `docker compose up -d kafka`; check the `kafka-data` volume | Backlog drains at ~50k/batch; freshness heals once fresh timestamps commit |
 | dbt Glue timeout on MERGE | Check the affected model and its lookback | `update_condition` skips identical rows (ADR-009); suspect a large lookback |
 | GX failing | `docker logs tickstream-scheduler`; latest manual `quality/reports/*.json`; `quality_results.failed_expectations` | Freshness heals after fresh data; duplicates use the dedup procedure. A failed run does not advance the window |
 | Superset 500 on dataset sync | `docker logs tickstream-superset` and the traceback | Usually IAM (`GetTableMetadata`/`ListDatabases`) or catalog case (ADR-012) |
@@ -212,7 +217,7 @@ the service image matches the current code.
 4. When `max(event_time)` is fresh, run the normal chain.
 
    ```bash
-   make quality && make dbt-build && make superset
+   make dbt-build && make superset
    ```
 
 5. **Verify:** dashboard values move, lag is near zero, and no `rows: 1` appears in
@@ -308,7 +313,7 @@ local disk for the zip files.
 4. Build the models and compact.
 
    ```bash
-   make dbt-build
+   make dbt-build-unsafe
    make compact TABLES=bronze_klines
    docker compose start scheduler
    ```
@@ -427,16 +432,27 @@ partition map is balanced.
 ## Maintenance and compaction
 
 - The scheduler runs `OPTIMIZE … REWRITE DATA USING BIN_PACK` and `VACUUM` every
-  72 cycles on `bronze_trades`, `silver_trades`, `gold_candles_1m`,
-  `gold_market_summary_daily`, and `gold_market_summary_hourly`. (~1.5–2 days at the current cycle time).
+  36 cycles (~21 h at the current cycle time). It covers the five medallion tables
+  and the six ops tables (`pipeline_metrics`, `quality_results`,
+  `integrity_results`, `layer_counts`, `symbol_freshness`, `malformed_events`).
+  Ops tables are unpartitioned, so they are compacted whole (ADR-036).
+- Athena cannot reliably filter hidden partitions in `OPTIMIZE WHERE` (engine v3
+  returns `Unexpected FilterNode`), so compaction is whole-table. Retention, not
+  predicate scoping, is what bounds the table (ADR-036/037).
 - `make maintenance` runs the same work now; `make compact TABLES=...` narrows it.
   `make compact` bypasses the quality gate and only touches the tables you pass.
+- **Retention is off by default.** Setting `TICKSTREAM_BRONZE_RETENTION_DAYS=90`
+  makes each maintenance cycle run `DELETE FROM bronze_* WHERE event_time < now -
+  90 days` before `OPTIMIZE`/`VACUUM`. That deletes bronze history permanently;
+  silver and gold are untouched. Get approval before enabling it (ADR-037).
 - Do not run during a backlog drain or backfill. It races writers and wastes
   requests.
 - A maintenance statement can fail with `ICEBERG_COMMIT_ERROR` when consumers
   append while maintenance commits. `VACUUM` may still succeed and no data is lost;
-  retry in a quiet window. Tickers, klines, and ops tables are not in the scheduled
-  list; compact them explicitly when needed.
+  retry in a quiet window.
+- `VACUUM` deletes at most 20,000 objects per execution. At ~5k new objects/day
+  that is enough headroom; if object count keeps rising, run `make compact` more
+  often rather than shortening the cadence for everything.
 - After a large load, compact, then check object counts in S3. Small files, not
   bytes, drive the request bill.
 

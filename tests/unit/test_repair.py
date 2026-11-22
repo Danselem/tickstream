@@ -100,9 +100,7 @@ def test_dedup_table_scoped_rewrites_only_matching_days(tmp_path: Path) -> None:
     table.append(events_to_arrow([dup, dup]))
     assert table.scan().to_arrow().num_rows == 5
 
-    since = GreaterThanOrEqual(
-        term=Reference("event_time"), value=literal(datetime(2026, 1, 4))
-    )
+    since = GreaterThanOrEqual(term=Reference("event_time"), value=literal(datetime(2026, 1, 4)))
     before, after = dedup_table(table, since)
 
     assert (before, after) == (2, 1)  # only Jan 5 was in scope

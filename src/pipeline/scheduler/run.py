@@ -127,6 +127,16 @@ def _sleep_interruptible(total_s: float, alive: Callable[[], bool]) -> None:
         time.sleep(min(1.0, deadline - time.monotonic()))
 
 
+def _next_sleep_s(interval_s: float, elapsed_s: float) -> float:
+    """Fixed-rate pacing: wait the rest of the interval, never a negative time.
+
+    Sleeping the full interval after a 10-minute quality + dbt cycle wasted ten
+    minutes per cycle and silently lowered freshness. The interval now measures
+    start-to-start.
+    """
+    return max(0.0, interval_s - elapsed_s)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Loop every quality_interval_s; maintenance every Nth cycle. `--once` runs one cycle."""
     args = parse_args(argv)
@@ -165,12 +175,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     logger.info("scheduler_started", interval_s=settings.quality_interval_s)
     while running:
         cycle += 1
+        started = time.monotonic()
         returncode = run_once(
             settings,
             with_maintenance=(cycle % settings.maintenance_every_n_runs == 0),
         )
-        logger.info("scheduler_cycle_done", cycle=cycle, returncode=returncode)
-        _sleep_interruptible(float(settings.quality_interval_s), lambda: running)
+        elapsed_s = time.monotonic() - started
+        logger.info(
+            "scheduler_cycle_done",
+            cycle=cycle,
+            returncode=returncode,
+            elapsed_s=round(elapsed_s, 1),
+        )
+        _sleep_interruptible(
+            _next_sleep_s(float(settings.quality_interval_s), elapsed_s), lambda: running
+        )
     logger.info("scheduler_stopped", cycles_completed=cycle)
     return 0
 

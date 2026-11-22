@@ -43,7 +43,7 @@ status is updated. `ADR-012a` remains at its historical position.
 | [ADR-013](#adr-013--bronze-write-path-pruned-scan-merge-transient-retry-s3-timeouts) | Bronze write path: pruned-scan merge, retry, timeouts | Accepted |
 | [ADR-014](#adr-014--consumer-scale-out-to-3-replicas--batching-window-fix) | Consumer scale-out to 3 replicas + batching window | Amended by ADR-030 (metrics ordering), ADR-031 (cadence) |
 | [ADR-015](#adr-015--cross-replica-duplication-on-rebalance-refresh-before-scan--revoke-commit) | Cross-replica duplication on rebalance | Accepted |
-| [ADR-016](#adr-016--whole-table-integrity-check-on-the-maintenance-cadence) | Whole-table integrity check | Accepted |
+| [ADR-016](#adr-016--whole-table-integrity-check-on-the-maintenance-cadence) | Whole-table integrity check | Accepted; cadence amended by ADR-036 |
 | [ADR-017](#adr-017--business-gold-summary--tabbed-dashboard-two-audiences) | Business gold summary + tabbed dashboard | Accepted |
 | [ADR-018](#adr-018--dashboard-readability-explicit-labels-legends-and-stable-tab-ids) | Dashboard readability | Accepted |
 | [ADR-019](#adr-019--dimension-views-dim_symbol-dim_time) | Dimension views | Accepted |
@@ -62,6 +62,10 @@ status is updated. `ADR-012a` remains at its historical position.
 | [ADR-032](#adr-032--aggregate-pipeline-metrics-and-start-the-window-before-observability) | Aggregate metrics; window before observability | Accepted |
 | [ADR-033](#adr-033--grouped-dbt-tests-scoped-to-recent-partitions) | Grouped dbt tests scoped to recent partitions | Accepted |
 | [ADR-034](#adr-034--seed-the-gold-volatility-window-with-one-prior-minute) | Seed the volatility window with one prior minute | Accepted |
+| [ADR-035](#adr-035--preserve-malformed-payloads-in-an-ops-table-and-alert-on-lag) | Preserve malformed payloads; alert on lag | Accepted |
+| [ADR-036](#adr-036--compact-ops-tables-and-pace-the-scheduler-at-a-fixed-rate) | Compact ops tables; fixed-rate scheduler | Accepted |
+| [ADR-037](#adr-037--bronze-retention-is-opt-in-via-iceberg-delete--vacuum) | Bronze retention is opt-in via DELETE + VACUUM | Accepted |
+| [ADR-038](#adr-038--a-bounded-producer-buffer-drops-one-event-instead-of-disconnecting) | Bounded producer buffer drops instead of disconnecting | Accepted |
 
 ## ADR-001 — Bronze idempotency via upsert, not append-only
 
@@ -357,7 +361,7 @@ status is updated. `ADR-012a` remains at its historical position.
 
 ## ADR-016 — Whole-table integrity check on the maintenance cadence
 
-- **Status:** accepted.
+- **Status:** accepted; cadence amended by ADR-036 (72 → 36 cycles).
 - **Context:** the windowed GX uniqueness check only sees recent data. A duplicate
   introduced outside that window, for example by a stale handle replaying an old
   batch, can hide indefinitely. The 15.8k-row incident was found by a manual
@@ -735,3 +739,89 @@ status is updated. `ADR-012a` remains at its historical position.
   floor; this is a deliberate limit, since bridging an arbitrarily long gap would
   make volatility depend on unrelated older trades. The extra rows are filtered,
   so the MERGE key set and output schema are unchanged.
+
+## ADR-035 — Preserve malformed payloads in an ops table (and alert on lag)
+
+- **Status:** accepted.
+- **Context:** the consumer logged `dropping_malformed_event` and then committed
+  the offset. That is correct only if the payload is recoverable somewhere; with
+  no dead-letter path, a producer or schema bug silently lost data with a log line
+  as the only trace. Separately, `pipeline_metrics`, `symbol_freshness`, and
+  `quality_results` collected numbers, but nothing turned a threshold breach into
+  an actionable event.
+- **Decision:** add a `malformed_events` ops table (dropped_at, topic, partition,
+  offset, error, raw payload). Write one row before the offset commit and never let
+  a failed write block ingestion. On every flush, log `lag_alert` when consumer lag
+  exceeds `TICKSTREAM_LAG_ALERT_MESSAGES` and `freshness_alert` when the newest
+  event time lags wall-clock by more than `TICKSTREAM_INGEST_LAG_ALERT_S`; set
+  either to 0 to disable. Log the window's dropped count in `batch_committed`.
+- **Why:** an ops table is the smallest solution that fits the existing stack — no
+  new tool, no extra topic to manage, and the payload is queryable next to the
+  other observability tables. Log-based alerts need no infrastructure and surface
+  in `docker logs`, which is where operators already look.
+- **Consequence:** malformed payloads are recoverable by topic/partition/offset
+  (truncated to 8 KiB of text). The table is append-only and compacted with the
+  other ops tables (ADR-036). Alerts are only as timely as the flush: up to five
+  minutes for ingest lag, and a threshold breach is visible in logs, not paged.
+
+## ADR-036 — Compact ops tables and pace the scheduler at a fixed rate
+
+- **Status:** accepted.
+- **Context:** after ADR-032 the ops tables still receive one small Parquet file per
+  append, and none of them were in `MAINTENANCE_TABLES`. `pipeline_metrics` alone
+  adds ~384 rows/day across four writers, so its file count grows without bound
+  while VACUUM can only touch snapshots. The scheduler also slept a full
+  `quality_interval_s` *after* each cycle, so a 10-minute quality + dbt run made
+  the effective cadence 20 minutes.
+- **Decision:** add all six ops tables to `MAINTENANCE_TABLES` and shorten the
+  maintenance cadence from 72 to 36 cycles (~21 h). Pace the loop start-to-start:
+  sleep `max(0, interval - elapsed)`. Keep `OPTIMIZE` unscoped.
+- **Why:** compaction is what keeps an append-only table from turning back into a
+  small-file problem. Fixed-rate pacing removes the self-inflicted freshness loss.
+  Athena engine v3 cannot reliably filter hidden partitions in `OPTIMIZE WHERE`
+  (it returns `Unexpected FilterNode`), so a scoped `OPTIMIZE` is not an option;
+  bounded retention, not predicate scoping, is the lever (ADR-037).
+- **Consequence:** maintenance touches 12 tables and runs about twice as often, so
+  it takes longer per cycle; the whole-table `OPTIMIZE` cost grows with table size
+  until retention is enabled. `VACUUM`'s 20k-object limit still has headroom at
+  ~5k new objects/day. The cycle interval now means start-to-start; a cycle slower
+  than the interval simply starts the next one immediately.
+
+## ADR-037 — Bronze retention is opt-in via Iceberg DELETE + VACUUM
+
+- **Status:** accepted; capability only, disabled by default.
+- **Context:** `bronze_trades` and `bronze_tickers` grow forever. Whole-table
+  integrity checks and `OPTIMIZE` get slower as they grow, and there was no
+  documented way to prune. S3 lifecycle expiry looks tempting but would delete
+  data and manifest files that Iceberg still references, corrupting the table.
+- **Decision:** add `TICKSTREAM_BRONZE_RETENTION_DAYS` (default 0). When positive,
+  each maintenance cycle runs `DELETE FROM <db>.<bronze table> WHERE event_time <
+  current_date - interval 'N' day` immediately before that table's `OPTIMIZE` and
+  `VACUUM`. Never add an S3 expiration rule for `bronze/`, `silver/`, `gold/`, or
+  `dbt/`; only `athena-results/` may expire.
+- **Why:** Athena `DELETE` on Iceberg is already the proven repair path (ADR-023),
+  and `VACUUM` then removes the orphaned files and snapshots. Keeping the default
+  at 0 respects the rule that data is never deleted without an explicit decision.
+- **Consequence:** enabling retention permanently deletes bronze history older than
+  the cutoff; silver and gold are untouched, so charts keep their history. The
+  whole-table integrity check now covers a bounded table. The runbook treats
+  enabling this as an approval-gated change.
+
+## ADR-038 — A bounded producer buffer drops one event instead of disconnecting
+
+- **Status:** accepted.
+- **Context:** `produce()` called `poll(0)` but did not handle `BufferError`. When
+  the broker was slow and the local queue filled, the exception propagated out of
+  the WebSocket message handler and tore down the socket. Reconnecting did not fix
+  the full buffer, and the reconnect lost more data than the single event would
+  have.
+- **Decision:** give the producer `linger.ms=5`, a 1 MB batch, and a 64 MB queue.
+  On `BufferError`, log, `flush(5)`, and retry once. If the retry also fails, log
+  `produce_dropped` and return instead of raising. Cap the topic with
+  `retention.bytes` (5 GB per partition) in addition to the 7-day time retention.
+- **Why:** for market data, a bounded, visible gap is better than a reconnect loop.
+  Batching also matches the broker's target batch size, so the normal path sends
+  fewer, larger requests.
+- **Consequence:** a broker outage longer than five seconds can drop events; GX
+  sees the resulting gap and the log names the symbol. The queue no longer grows
+  without bound, and the local Kafka volume has a byte cap as well as a time cap.

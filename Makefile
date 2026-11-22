@@ -11,7 +11,12 @@ BACKEND_CONFIG := $(INFRA_DIR)/backend.hcl
 
 ALERT_EMAIL ?= budget-alerts@example.com
 
-.PHONY: help install up down logs restart lint format typecheck test quality dbt-build dbt-refresh backfill maintenance compact dedup-bronze integrity health superset infra-bootstrap infra-plan infra-apply
+# Host commands that touch AWS or dbt connection vars source .env first
+# (Docker services get it via env_file). Keep commands comma-free: $(call) splits
+# arguments on commas.
+WITH_ENV = bash -c 'set -a; [ -f .env ] && source .env; set +a; $(1)'
+
+.PHONY: help install up down logs restart lint format format-check typecheck test check quality dbt-build dbt-build-unsafe dbt-refresh backfill maintenance compact dedup-bronze integrity health superset infra-bootstrap infra-plan infra-apply
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS=":.*?## "} {printf "  %-16s %s\n", $$1, $$2}'
@@ -37,50 +42,60 @@ lint: ## Ruff lint
 format: ## Ruff format (rewrites files)
 	$(UV) ruff format .
 
+format-check: ## Ruff format check (no rewrite; CI uses this)
+	$(UV) ruff format --check .
+
 typecheck: ## Mypy on src and tests
 	$(UV) mypy src tests
 
 test: ## Pytest unit suite (integration tests auto-skip without env)
 	$(UV) pytest -m "not integration"
 
-# Host commands that touch AWS load .env; Docker services get it via env_file.
+check: lint format-check typecheck test ## Everything CI runs for Python
+
 quality: ## Run Great Expectations checks once (Phase 2+)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.scheduler --once --quality-only'
+	$(call WITH_ENV,$(UV) python -m pipeline.scheduler --once --quality-only)
 
 # dbt reads connection details from env (profiles.yml uses env_var), so .env is
 # sourced first. `dbt deps` installs dbt_utils on first run (dbt_packages/ is gitignored).
-dbt-build: ## Run dbt deps + build (Phase 2+; scheduler runs this only after GE passes)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) dbt deps --project-dir dbt --profiles-dir dbt && $(UV) dbt build --project-dir dbt --profiles-dir dbt'
+# Gated on GX by default: a failed quality run stops the build.
+dbt-build: quality ## Run dbt deps + build after GX passes (Phase 2+)
+	$(call WITH_ENV,$(UV) dbt deps --project-dir dbt --profiles-dir dbt && $(UV) dbt build --project-dir dbt --profiles-dir dbt)
 
+dbt-build-unsafe: ## dbt deps + build WITHOUT the GX gate (backfill/recovery only)
+	$(call WITH_ENV,$(UV) dbt deps --project-dir dbt --profiles-dir dbt && $(UV) dbt build --project-dir dbt --profiles-dir dbt)
+
+# Full refresh after a history backfill: GX only covers the recent window, so the
+# gate would pass regardless. Use deliberately, like dbt-build-unsafe.
 dbt-refresh: ## dbt deps + full-refresh build (one-off: reconcile late-arriving bronze rows)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) dbt deps --project-dir dbt --profiles-dir dbt && $(UV) dbt build --project-dir dbt --profiles-dir dbt --full-refresh'
+	$(call WITH_ENV,$(UV) dbt deps --project-dir dbt --profiles-dir dbt && $(UV) dbt build --project-dir dbt --profiles-dir dbt --full-refresh)
 
 START ?=
 END ?=
 SYMBOLS ?=
 FORCE ?=
 backfill: ## Backfill 1m klines (START=YYYY-MM-DD END=YYYY-MM-DD SYMBOLS= FORCE=1)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.backfill $(if $(START),--start $(START),) $(if $(END),--end $(END),) $(if $(SYMBOLS),--symbols $(SYMBOLS),) $(if $(FORCE),--force,)'
+	$(call WITH_ENV,$(UV) python -m pipeline.backfill $(if $(START),--start $(START),) $(if $(END),--end $(END),) $(if $(SYMBOLS),--symbols $(SYMBOLS),) $(if $(FORCE),--force,))
 
 # --quality-only skips dbt (this target only compacts); --maintenance runs after
 # a passing quality check. The scheduler loop itself calls run_once() with dbt.
-maintenance: ## Run Athena OPTIMIZE + VACUUM on bronze/silver/gold (Phase 2+)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.scheduler --once --quality-only --maintenance'
+maintenance: ## Run Athena OPTIMIZE + VACUUM on all maintained tables (Phase 2+)
+	$(call WITH_ENV,$(UV) python -m pipeline.scheduler --once --quality-only --maintenance)
 
 TABLES ?= bronze_trades
 compact: ## Compact+clean Iceberg tables via Athena OPTIMIZE/VACUUM (bypasses quality gate)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.scheduler --once --maintenance-only --tables $(TABLES)'
+	$(call WITH_ENV,$(UV) python -m pipeline.scheduler --once --maintenance-only --tables $(TABLES))
 
 DAYS ?=
 KEY ?=
 dedup-bronze: ## Dedup (stop consumers first; DAYS=3 scopes, KEY=SYM:ID targets one key)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.scheduler --dedup-bronze $(if $(DAYS),--dedup-days $(DAYS),) $(if $(KEY),--dedup-key $(KEY),)'
+	$(call WITH_ENV,$(UV) python -m pipeline.scheduler --dedup-bronze $(if $(DAYS),--dedup-days $(DAYS),) $(if $(KEY),--dedup-key $(KEY),))
 
 integrity: ## Whole-table bronze duplicate check (ADR-016)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.scheduler --integrity-only'
+	$(call WITH_ENV,$(UV) python -m pipeline.scheduler --integrity-only)
 
 health: ## Collect per-layer row counts + per-symbol freshness (ADR-021)
-	bash -c 'set -a; [ -f .env ] && source .env; set +a; $(UV) python -m pipeline.scheduler --health-only'
+	$(call WITH_ENV,$(UV) python -m pipeline.scheduler --health-only)
 
 superset: ## Re-run dashboard provisioning against the running Superset (Phase 3+)
 	docker compose exec superset python /app/provision/provision.py

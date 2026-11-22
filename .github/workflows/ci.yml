@@ -31,5 +31,49 @@ jobs:
       - name: Check lockfile is committed
         run: git diff --exit-code -- uv.lock
 
-      - name: Lint, typecheck and test
-        run: make lint typecheck test
+      - name: Lint, format, typecheck and test
+        run: make check
+
+  dbt:
+    name: dbt parse
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TICKSTREAM_S3_BUCKET: ci-dummy-bucket
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: make install
+
+      # Parse catches broken refs, YAML, and Jinja without touching AWS.
+      # `dbt deps` fetches dbt_utils from the Hub.
+      - name: Resolve packages and parse the project
+        run: |
+          uv run dbt deps --project-dir dbt --profiles-dir dbt
+          uv run dbt parse --project-dir dbt --profiles-dir dbt
+
+  infra:
+    name: tofu fmt and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: latest
+
+      - name: Check formatting
+        run: tofu fmt -check -recursive infra
+
+      - name: Validate without a backend or credentials
+        working-directory: infra
+        run: |
+          tofu init -backend=false -input=false
+          tofu validate

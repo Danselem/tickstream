@@ -42,7 +42,7 @@ Athena cost.
 | Batched writes (5 min / 50k rows) | Active | Fewer requests than per-event writes |
 | Scheduled `OPTIMIZE` + `VACUUM` | Active | Controls file and snapshot count |
 | Local GX and integrity scans | Active | $0 Athena spend for quality checks |
-| S3 expiration/tiering rules | **Pending** | Athena results and old bronze still accumulate; only abort-incomplete-upload is configured |
+| S3 expiration rules | Active for `athena-results/` only | Disposable query output expires after 7 days; lake prefixes are never expired (that would corrupt Iceberg) |
 | Teardown with approval | Manual | One `tofu destroy`, data is deleted |
 
 ## Measured spend
@@ -110,19 +110,26 @@ Storage growth is not the main risk. Object count is.
 
 ## Recommendations
 
+Applied:
+
+1. `s3://<bucket>/athena-results/` expires after 7 days. dbt tests and SQL Lab
+   leave result files behind, and they are a large share of the object count.
+   `bronze/`, `silver/`, `gold/`, and `dbt/` are never expired: an S3 expiry would
+   delete Iceberg data or manifest files behind the catalog's back.
+2. Maintenance runs every 36 cycles at a fixed start-to-start rate, over the
+   medallion and ops tables (ADR-036).
+3. Bronze retention is available via `TICKSTREAM_BRONZE_RETENTION_DAYS`, default
+   off (ADR-037).
+
 Not yet applied:
 
-1. Add a lifecycle rule to expire `s3://<bucket>/athena-results/` after 30 days.
-   dbt tests and SQL Lab leave result files behind, and they are a large share of
-   the object count.
-2. Add lifecycle rules for old bronze prefixes; move to Intelligent-Tiering after
-   90 days rather than deleting data.
-3. Keep maintenance on a predictable cadence (currently every 72 cycles), or move
-   it to a fixed weekly window, so object count does not spike.
-4. Measure Cost Explorer before and after each change; keep the budget alert.
-5. If Superset becomes multi-user, add query caching and Postgres metadata before
+1. Add lifecycle rules that move old bronze prefixes to Intelligent-Tiering after
+   90 days rather than deleting data. Deletion, if wanted, uses Iceberg `DELETE` +
+   `VACUUM`, which keeps metadata consistent (ADR-037).
+2. Measure Cost Explorer before and after each change; keep the budget alert.
+3. If Superset becomes multi-user, add query caching and Postgres metadata before
    adding compute.
-6. At larger scale, consider S3 Tables auto-compaction, Athena capacity pricing,
+4. At larger scale, consider S3 Tables auto-compaction, Athena capacity pricing,
    and per-workgroup cost allocation tags.
 
 ## How to check the bill

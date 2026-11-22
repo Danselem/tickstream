@@ -90,9 +90,7 @@ def _last_success_at(quality_table: Table) -> datetime | None:
     return latest.replace(tzinfo=UTC)
 
 
-def resolve_window(
-    quality_table: Table, now: datetime
-) -> tuple[datetime, datetime]:
+def resolve_window(quality_table: Table, now: datetime) -> tuple[datetime, datetime]:
     """Scan window: last success minus overlap (first run: 1-day lookback)."""
     last = _last_success_at(quality_table)
     start = (now - FIRST_RUN_LOOKBACK) if last is None else (last - OVERLAP)
@@ -130,15 +128,10 @@ def build_ticker_suite(freshness_cutoff: datetime, now: datetime) -> gx.Expectat
         name=TICKER_SUITE_NAME,
         expectations=[
             gxe.ExpectTableColumnsToMatchSet(column_set=TICKER_COLUMNS, exact_match=False),
-            *(
-                gxe.ExpectColumnValuesToNotBeNull(column=column)
-                for column in TICKER_COLUMNS
-            ),
+            *(gxe.ExpectColumnValuesToNotBeNull(column=column) for column in TICKER_COLUMNS),
             gxe.ExpectColumnValuesToBeUnique(column="unique_key"),
             *(
-                gxe.ExpectColumnValuesToBeBetween(
-                    column=column, min_value=0, strict_min=True
-                )
+                gxe.ExpectColumnValuesToBeBetween(column=column, min_value=0, strict_min=True)
                 for column in (
                     "last_price",
                     "bid_price",
@@ -157,27 +150,16 @@ def build_ticker_suite(freshness_cutoff: datetime, now: datetime) -> gx.Expectat
     )
 
 
-def build_bronze_suite(
-    freshness_cutoff: datetime, now: datetime
-) -> gx.ExpectationSuite:
+def build_bronze_suite(freshness_cutoff: datetime, now: datetime) -> gx.ExpectationSuite:
     """Static suite definition (Brief §6). Freshness bounds are stamped per run."""
     return gx.ExpectationSuite(
         name=SUITE_NAME,
         expectations=[
-            gxe.ExpectTableColumnsToMatchSet(
-                column_set=BRONZE_COLUMNS, exact_match=False
-            ),
-            *(
-                gxe.ExpectColumnValuesToNotBeNull(column=column)
-                for column in BRONZE_COLUMNS
-            ),
+            gxe.ExpectTableColumnsToMatchSet(column_set=BRONZE_COLUMNS, exact_match=False),
+            *(gxe.ExpectColumnValuesToNotBeNull(column=column) for column in BRONZE_COLUMNS),
             gxe.ExpectColumnValuesToBeUnique(column="unique_key"),
-            gxe.ExpectColumnValuesToBeBetween(
-                column="price", min_value=0, strict_min=True
-            ),
-            gxe.ExpectColumnValuesToBeBetween(
-                column="quantity", min_value=0, strict_min=True
-            ),
+            gxe.ExpectColumnValuesToBeBetween(column="price", min_value=0, strict_min=True),
+            gxe.ExpectColumnValuesToBeBetween(column="quantity", min_value=0, strict_min=True),
             gxe.ExpectColumnMaxToBeBetween(
                 column="event_time",
                 min_value=_naive(freshness_cutoff),
@@ -188,9 +170,7 @@ def build_bronze_suite(
     )
 
 
-def _run_checkpoint(
-    df: pd.DataFrame, suite: gx.ExpectationSuite
-) -> tuple[bool, list[str]]:
+def _run_checkpoint(df: pd.DataFrame, suite: gx.ExpectationSuite) -> tuple[bool, list[str]]:
     """Ephemeral GX context over the in-memory dataframe. Returns (ok, failed types)."""
     context = gx.get_context(mode="ephemeral")
     datasource = context.data_sources.add_pandas("bronze")
@@ -201,9 +181,7 @@ def _run_checkpoint(
         name="bronze_validation", data=batch_definition, suite=suite
     )
     context.validation_definitions.add(validation)
-    checkpoint = gx.Checkpoint(
-        name="bronze_checkpoint", validation_definitions=[validation]
-    )
+    checkpoint = gx.Checkpoint(name="bronze_checkpoint", validation_definitions=[validation])
     context.checkpoints.add(checkpoint)
     outcome = checkpoint.run(batch_parameters={"dataframe": df})
     failed: list[str] = []
@@ -238,9 +216,7 @@ def _write_report(result: QualityResult, suite: gx.ExpectationSuite) -> Path:
     return path
 
 
-def run_quality(
-    settings: Settings, warehouse_dir: Path | None = None
-) -> QualityResult:
+def run_quality(settings: Settings, warehouse_dir: Path | None = None) -> QualityResult:
     """Run one GX validation over the bronze window; record result in ops + file."""
     started = time.monotonic()
     check_at = datetime.now(UTC)
@@ -278,8 +254,7 @@ def run_quality(
                 _, ticker_checks = _run_checkpoint(
                     ticker_df,
                     build_ticker_suite(
-                        freshness_cutoff=check_at
-                        - timedelta(seconds=settings.freshness_max_lag_s),
+                        freshness_cutoff=check_at - timedelta(seconds=settings.freshness_max_lag_s),
                         now=check_at,
                     ),
                 )

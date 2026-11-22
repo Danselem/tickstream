@@ -28,7 +28,7 @@ Success means a reader can answer three questions:
 | Symbols | 7 USDT pairs: `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `ADAUSDT`, `DOGEUSDT`, `LINKUSDT`, `AVAXUSDT` |
 | Streams | Trades (`@trade`) and 1 Hz top-of-book quotes (`@ticker`) |
 | Volume | ~150–200 trades/s (~15M/day), plus ~5–7 quote messages/s |
-| Cadence | Quality → dbt → dashboard every ~30–35 minutes; maintenance every 72 cycles |
+| Cadence | Quality → dbt → dashboard every ~30–35 minutes; maintenance every 36 cycles |
 | Freshness | Gold tables ≤ ~35 minutes; ticker data ≤ ~5 minutes |
 | Storage | Apache Iceberg tables on Amazon S3, registered in AWS Glue |
 | Serving | Apache Superset: 20 charts, 10 datasets, two tabs |
@@ -117,7 +117,7 @@ A failure stops the cycle: dbt does not run and the quality window does not
 advance. Results are summarized in `tickstream.quality_results`; manual runs also
 write files under `quality/reports/`.
 
-Two slower checks run every 72 cycles:
+Two slower checks run every 36 cycles:
 
 - **Whole-table integrity:** count duplicate trade keys across all bronze rows.
 - **Lake health:** row counts per layer and freshness per symbol.
@@ -145,7 +145,7 @@ filter defaults to BTC; the Time range filter applies to the dashboard.
 | 1 — XRP ingestion | Live trades into Kafka and bronze; restart-safe | Restart and SIGKILL produced no duplicates; offsets resumed |
 | 2 — Models and quality | Silver/gold, GX gate, scheduler, maintenance | GX failure blocked dbt; OPTIMIZE/VACUUM ran on schedule |
 | 3 — Dashboard and 7 coins | Superset dashboard, multi-symbol ingestion | Dashboard reads live Athena; 7 symbols ingest |
-| 4 — Docs and hardening | README, ADRs, runbook, cost, ticker stream, backfill | 30 ADRs + addendum; 118 tests; 128 dbt nodes |
+| 4 — Docs and hardening | README, ADRs, runbook, cost, ticker stream, backfill | 38 ADRs + addendum; 150 tests; 66 dbt nodes |
 | 5 — CI | Lint, types, offline tests on `main` pushes and pull requests | GitHub Actions run 40213500712 green |
 
 The original build plan is now an [as-built plan](plan.md), not a to-do list.
@@ -157,7 +157,7 @@ The original build plan is now an [as-built plan](plan.md), not a to-do list.
 | A replay does not duplicate trades | Bronze checks `(symbol, trade_id)` before append | 20k replay: 2 appended, 19,998 skipped |
 | A rebalance does not duplicate trades | Refresh the Iceberg table before the scan; commit on revoke | 3→2→3 replica rebalance: 0 duplicates |
 | Bad recent data does not reach gold | GX gate blocks dbt | Injected GX failure returned exit 1 and skipped dbt |
-| Old duplicates are still caught | Whole-table integrity check every 72 cycles | Duplicate count exposed in `integrity_results` |
+| Old duplicates are still caught | Whole-table integrity check every 36 cycles | Duplicate count exposed in `integrity_results` |
 | A skipped run heals | dbt windows anchor on the target table | Late trades recompute the affected minute |
 | The dashboard is reproducible | Superset provisioned through its REST API | `make superset` converges; 20 charts / 10 datasets |
 

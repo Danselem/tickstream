@@ -2,12 +2,14 @@
 
 import signal
 import time
+from datetime import UTC, datetime
+from typing import Any
 
 from confluent_kafka import Consumer, TopicPartition
 
 from pipeline.common.config import Settings, get_settings
 from pipeline.common.logging import configure_logging, get_logger
-from pipeline.common.models import BatchReport, TickerEvent, TradeEvent
+from pipeline.common.models import BatchReport, MalformedEvent, TickerEvent, TradeEvent
 from pipeline.common.retry import with_transient_retry
 from pipeline.consumer.batcher import Batcher
 from pipeline.consumer.bronze_writer import BronzeWriter, TickerWriter
@@ -44,12 +46,49 @@ def main(stream: str = "trades") -> None:
     consumer = build_consumer(settings, topic=topic, group=group)
     batcher = build_batcher(settings, stream)
     accumulator = MetricsAccumulator(float(settings.metrics_interval_s))
+    dropped = 0
 
     running = True
 
     def _stop(_signum: int, _frame: object) -> None:
         nonlocal running
         running = False
+
+    def _record_malformed(message: Any, error: ValueError) -> None:
+        """Preserve a payload we are about to commit past (ADR-035)."""
+        nonlocal dropped
+        dropped += 1
+        raw = message.value() or b""
+        try:
+            ops.append_malformed(
+                MalformedEvent(
+                    dropped_at=datetime.now(UTC),
+                    topic=message.topic(),
+                    partition=message.partition(),
+                    offset=message.offset(),
+                    error=str(error)[:1024],
+                    payload=raw.decode("utf-8", errors="replace")[:8192],
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — never let ops break ingestion
+            logger.warning("malformed_append_failed", error=str(exc))
+
+    def _check_alerts(report: BatchReport) -> None:
+        """Log when lag or ingest freshness crosses a configured threshold."""
+        if settings.lag_alert_messages > 0 and report.lag_messages > settings.lag_alert_messages:
+            logger.warning(
+                "lag_alert",
+                lag_messages=report.lag_messages,
+                threshold=settings.lag_alert_messages,
+            )
+        if settings.ingest_lag_alert_s > 0 and report.max_event_time is not None:
+            ingest_lag_s = (datetime.now(UTC) - report.max_event_time).total_seconds()
+            if ingest_lag_s > settings.ingest_lag_alert_s:
+                logger.warning(
+                    "freshness_alert",
+                    ingest_lag_seconds=round(ingest_lag_s, 1),
+                    threshold_s=settings.ingest_lag_alert_s,
+                )
 
     def _flush_metrics() -> None:
         report = accumulator.drain()
@@ -63,6 +102,7 @@ def main(stream: str = "trades") -> None:
             logger.warning("metrics_append_failed", error=str(exc))
 
     def _flush() -> None:
+        nonlocal dropped
         batch = batcher.drain()
         if batch:
             started = time.monotonic()
@@ -82,7 +122,13 @@ def main(stream: str = "trades") -> None:
                 commit_ms=elapsed_ms,
             )
             accumulator.add(report)
-            logger.info("batch_committed", **report.model_dump(mode="json"))
+            logger.info(
+                "batch_committed",
+                **report.model_dump(mode="json"),
+                dropped=dropped,
+            )
+            _check_alerts(report)
+            dropped = 0
         # Aggregate off the hot path: one ops row per `metrics_interval_s`.
         if accumulator.should_flush(time.monotonic()):
             _flush_metrics()
@@ -130,6 +176,7 @@ def main(stream: str = "trades") -> None:
             batcher.add(model.model_validate_json(value))  # type: ignore[arg-type]
         except ValueError as exc:
             logger.warning("dropping_malformed_event", error=str(exc))
+            _record_malformed(message, exc)
             continue
         if batcher.should_flush(time.monotonic()):
             _flush()

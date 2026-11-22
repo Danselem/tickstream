@@ -79,9 +79,7 @@ def _write_bronze(catalog: Catalog, settings: Settings, events: list[TradeEvent]
     return table
 
 
-def test_quality_passes_on_clean_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_quality_passes_on_clean_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _isolate_artifacts(tmp_path, monkeypatch)
     catalog, settings = _catalog(tmp_path)
     now = datetime.now(UTC)
@@ -143,9 +141,7 @@ def test_quality_fails_on_duplicate_trade_ids(
     assert "expect_column_values_to_be_unique" in result.failed_expectations
 
 
-def test_quality_fails_on_stale_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_quality_fails_on_stale_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _isolate_artifacts(tmp_path, monkeypatch)
     catalog, settings = _catalog(tmp_path)
     stale = datetime.now(UTC) - timedelta(hours=1)

@@ -5,7 +5,7 @@ built, and where the remaining work is. It is an implementation map, not the
 original wish list.
 
 **Status:** Phases 0–5 complete, including post-phase hardening through
-Architecture Decision Record 030 (ADR-030). The system runs; the remaining items
+Architecture Decision Record 038 (ADR-038). The system runs; the remaining items
 are limits and scale work, not missing core pieces. Terms are in the
 [glossary](docs/glossary.md).
 
@@ -19,9 +19,9 @@ are limits and scale work, not missing core pieces. Terms are in the
 | Tests | 118 offline unit tests; 1 opt-in Kafka integration test |
 | dbt | 66 nodes: 14 models + 52 data tests |
 | Superset | 20 charts / 10 datasets / 2 tabs |
-| Decisions | 30 ADRs + `ADR-012a` addendum |
+| Decisions | 38 ADRs + `ADR-012a` addendum |
 | Schedule | ~30–35 minutes per quality → dbt cycle |
-| Maintenance | Every 72 cycles (~1.5–2 days) |
+| Maintenance | Every 36 cycles (~21 h) |
 | Measured cost | $3.40 for 16–24 Oct 2026; ~$11–12/month run-rate |
 
 ## What changed from the original plan
@@ -95,7 +95,8 @@ Key settings: `TICKSTREAM_SYMBOLS`, `TICKSTREAM_SYMBOL_PARTITIONS`,
 `TICKSTREAM_BATCH_INTERVAL_S=300`, `TICKSTREAM_BATCH_MAX_ROWS=50000`,
 `TICKSTREAM_TICKER_BATCH_INTERVAL_S=300`, `TICKSTREAM_TICKER_BATCH_MAX_ROWS=20000`,
 `TICKSTREAM_METRICS_INTERVAL_S=900`, `TICKSTREAM_DEDUP_SCAN_MARGIN_S=3600`,
-`TICKSTREAM_FRESHNESS_MAX_LAG_S=300`, `TICKSTREAM_MAINTENANCE_EVERY_N_RUNS=72`.
+`TICKSTREAM_FRESHNESS_MAX_LAG_S=300`, `TICKSTREAM_MAINTENANCE_EVERY_N_RUNS=36`.
+Retention stays off until `TICKSTREAM_BRONZE_RETENTION_DAYS` is set (ADR-037).
 
 ### Producers
 
@@ -133,7 +134,7 @@ Key settings: `TICKSTREAM_SYMBOLS`, `TICKSTREAM_SYMBOL_PARTITIONS`,
   freshness ≤ 300 seconds.
 - A failed suite writes evidence and blocks dbt; the quality window does not
   advance.
-- Every 72 cycles: whole-table duplicate check over bronze keys, per-layer row
+- Every 36 cycles: whole-table duplicate check over bronze keys, per-layer row
   counts, per-symbol freshness, and `OPTIMIZE` + `VACUUM` on the five core tables.
 - The scheduler has `--once` style targets for manual quality, integrity, health,
   dbt, and maintenance runs.
@@ -188,7 +189,7 @@ Key settings: `TICKSTREAM_SYMBOLS`, `TICKSTREAM_SYMBOL_PARTITIONS`,
 | 1 — XRP ingestion | Producer, Kafka, consumer, bronze, replay tests | Restart/SIGKILL: no duplicates; offsets resumed |
 | 2 — Models + quality | dbt silver/gold, GX, scheduler, maintenance | GX failure blocked dbt; OPTIMIZE/VACUUM ran |
 | 3 — Dashboard + expansion | Superset, 7 symbols, parallel consumers | 20 charts / 10 datasets; 7 symbols ingested |
-| 4 — Docs + hardening | ADRs, runbook, cost, ticker, backfill, integrity | 30 ADRs; 846,720 archive rows; 118 tests |
+| 4 — Docs + hardening | ADRs, runbook, cost, ticker, backfill, integrity | 38 ADRs; 846,720 archive rows; 150 tests |
 | 5 — CI | Lint, types, offline tests on push/PR | GitHub Actions run 40213500712 green |
 
 ## Decisions map
@@ -212,7 +213,7 @@ rewritten.
 | Single broker / host sleep | Kafka volume and offsets survive a restart | Full outage until the host returns; trade and ticker history from the gap is lost |
 | Gold is ~30–35 minutes stale | Freshness is measured and charted | Not suitable for live trading |
 | Small files raise S3 request cost | Batched writes, OPTIMIZE, VACUUM | No expiration/tiering lifecycle yet; only abort-incomplete-upload exists |
-| A duplicate outside the GX window | Whole-table integrity every 72 cycles | Detection can take up to one maintenance interval |
+| A duplicate outside the GX window | Whole-table integrity every 36 cycles | Detection can take up to one maintenance interval |
 | PyIceberg partitioned upsert bug | Anti-join merge avoids it; replay test | A future PyIceberg upgrade needs the same test |
 | CI cannot prove the live path | Manual live checks documented in the runbook | dbt/GX/Kafka integration is not continuous |
 | Kafka replay is limited | Seven-day retention | Trades and quotes outside retention are lost; archive backfill restores candles only |
@@ -221,7 +222,7 @@ rewritten.
 
 1. Apply S3 lifecycle rules for `athena-results/` and old snapshots; measure the
    request-cost change.
-2. Keep maintenance on a predictable cadence (currently every 72 cycles); consider
+2. Keep maintenance on a predictable cadence (currently every 36 cycles); consider
    a fixed weekly window if changing it.
 3. Add freshness and lag alerts if this moves beyond a portfolio setup.
 4. At larger scale: 3 Kafka brokers (three copies of each partition), managed

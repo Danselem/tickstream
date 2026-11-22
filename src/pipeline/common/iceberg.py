@@ -30,6 +30,7 @@ from pyiceberg.types import (
     BooleanType,
     DecimalType,
     DoubleType,
+    IntegerType,
     LongType,
     NestedField,
     StringType,
@@ -41,6 +42,7 @@ from pipeline.common.models import (
     BatchReport,
     IntegrityResult,
     LayerCount,
+    MalformedEvent,
     QualityResult,
     SymbolFreshness,
     TickerEvent,
@@ -62,6 +64,7 @@ PIPELINE_METRICS_TABLE = "pipeline_metrics"
 INTEGRITY_RESULTS_TABLE = "integrity_results"
 LAYER_COUNTS_TABLE = "layer_counts"
 SYMBOL_FRESHNESS_TABLE = "symbol_freshness"
+MALFORMED_EVENTS_TABLE = "malformed_events"
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,7 @@ class OpsTables:
     integrity: Table
     layer_counts: Table
     freshness: Table
+    malformed: Table
 
 
 BRONZE_ARROW_SCHEMA = pa.schema(
@@ -407,6 +411,17 @@ SYMBOL_FRESHNESS_ARROW_SCHEMA = pa.schema(
     ]
 )
 
+MALFORMED_EVENTS_ARROW_SCHEMA = pa.schema(
+    [
+        pa.field("dropped_at", pa.timestamp("us"), nullable=False),
+        pa.field("topic", pa.string(), nullable=False),
+        pa.field("partition", pa.int32(), nullable=False),
+        pa.field("offset", pa.int64(), nullable=False),
+        pa.field("error", pa.string(), nullable=False),
+        pa.field("payload", pa.string(), nullable=False),
+    ]
+)
+
 
 def quality_results_schema() -> Schema:
     """Ops table: one row per GX run (append-only; replays may duplicate rows)."""
@@ -463,6 +478,18 @@ def symbol_freshness_schema() -> Schema:
     )
 
 
+def malformed_events_schema() -> Schema:
+    """Ops table: one row per dropped payload (ADR-035, append-only)."""
+    return Schema(
+        NestedField(1, "dropped_at", TimestampType(), required=True),
+        NestedField(2, "topic", StringType(), required=True),
+        NestedField(3, "partition", IntegerType(), required=True),
+        NestedField(4, "offset", LongType(), required=True),
+        NestedField(5, "error", StringType(), required=True),
+        NestedField(6, "payload", StringType(), required=True),
+    )
+
+
 def _naive_utc(value: datetime) -> datetime:
     """Iceberg timestamps are naive UTC; strip tzinfo on the way in."""
     return value.astimezone(UTC).replace(tzinfo=None)
@@ -504,7 +531,7 @@ def metrics_to_arrow(report: BatchReport, collected_at: datetime) -> pa.Table:
 
 
 def ensure_ops_tables(catalog: Catalog, database: str) -> "OpsTables":
-    """Create the ops tables (quality, metrics, integrity, layer counts, freshness)."""
+    """Create the ops tables (quality, metrics, integrity, counts, freshness, malformed)."""
     properties = {"format-version": "2", "write.format.default": "parquet"}
     quality = catalog.create_table_if_not_exists(
         f"{database}.{QUALITY_RESULTS_TABLE}",
@@ -531,12 +558,18 @@ def ensure_ops_tables(catalog: Catalog, database: str) -> "OpsTables":
         schema=symbol_freshness_schema(),
         properties=properties,
     )
+    malformed = catalog.create_table_if_not_exists(
+        f"{database}.{MALFORMED_EVENTS_TABLE}",
+        schema=malformed_events_schema(),
+        properties=properties,
+    )
     return OpsTables(
         quality=quality,
         metrics=metrics,
         integrity=integrity,
         layer_counts=layer_counts,
         freshness=freshness,
+        malformed=malformed,
     )
 
 
@@ -601,6 +634,23 @@ def symbol_freshness_to_arrow(rows: list[SymbolFreshness]) -> pa.Table:
             for row in rows
         ],
         schema=SYMBOL_FRESHNESS_ARROW_SCHEMA,
+    )
+
+
+def malformed_event_to_arrow(event: MalformedEvent) -> pa.Table:
+    """Convert a dropped payload to Arrow for the malformed_events ops table."""
+    return pa.Table.from_pylist(
+        [
+            {
+                "dropped_at": _naive_utc(event.dropped_at),
+                "topic": event.topic,
+                "partition": event.partition,
+                "offset": event.offset,
+                "error": event.error,
+                "payload": event.payload,
+            }
+        ],
+        schema=MALFORMED_EVENTS_ARROW_SCHEMA,
     )
 
 

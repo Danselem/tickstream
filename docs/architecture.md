@@ -26,7 +26,7 @@ flowchart LR
     D --> G[(gold<br/>charts)]
     G --> S[Superset]
     SCH[scheduler<br/>~30–35 min] --> Q
-    SCH -. every 72 cycles .-> M[compact + clean<br/>integrity + health]
+    SCH -. every 36 cycles .-> M[compact + clean<br/>integrity + health]
     M -.-> BR
 ```
 
@@ -101,8 +101,10 @@ These rules hold across components:
 - Trade key: `(symbol, trade_id)`. Quote key: `(symbol, event_time)`.
 - Bronze holds raw facts with no enrichment. The write-time merge absorbs
   duplicates; it is not a business transformation.
-- Kafka offsets commit only after the Iceberg write succeeds.
-- Scheduled dbt runs only when the quality gate passes. A failed data test stops the build. A manual `make dbt-build` skips GX by design.
+- Kafka offsets commit only after the Iceberg write succeeds. A payload that fails
+  validation is copied to `malformed_events` before its offset is committed, so a
+  producer bug leaves recoverable evidence instead of silent loss (ADR-035).
+- Scheduled dbt runs only when the quality gate passes. A failed data test stops the build. `make dbt-build` also depends on `make quality`; `make dbt-build-unsafe` is the explicit bypass for backfills.
 - Gold tables are the serving layer. Superset does not query bronze.
 - Live trade and quote tables are partitioned by event day and symbol, so queries
   read the smallest useful slice. Archive klines are partitioned by symbol only;
@@ -115,7 +117,7 @@ not be lost. The pipeline makes that safe:
 
 | Layer | What prevents a duplicate |
 |---|---|
-| Bronze | Scan the batch's partition scope and append only keys that do not exist |
+| Bronze | Scan the batch's event-time range and append only keys that do not exist |
 | Silver | `row_number()` deduplication plus a merge on `(symbol, trade_id)` |
 | Gold | Merge on `(symbol, candle_start)` and recompute the affected window |
 | Ticker | Merge on `(symbol, event_time)` |
@@ -138,12 +140,12 @@ The [runbook](runbook.md) has the check-and-recover steps.
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| S3 socket timeouts; crash/rebalance loop | Short pyarrow timeouts on degraded networking | Retry only transient errors; 15/60 s timeouts; 10-minute poll interval |
+| S3 socket timeouts; crash/rebalance loop | Short pyarrow timeouts on degraded networking | Retry only transient errors; 15/60 s timeouts; 15-minute poll interval |
 | 440k-message lag, one partition hot | Hash routing sent 6 of 7 symbols to partition 0; BTC+ETH were 74% of trades | Explicit symbol→partition map; no topic change or offset reset (ADR-028) |
 | 15.8k duplicate keys after rebalance | Each replica cached its own Iceberg handle and replayed another replica's batch | Refresh before the scan; cooperative-sticky; commit on revoke; integrity backstop (ADR-015/016) |
 | One-row batches forever | Batch window reset at flush start, then before a slow metrics append | Reset at the very end of the flush (ADR-014/030) |
 | Stream open but no trades for hours | Pings worked; silence was invisible | 60-second per-message watchdog (ADR-025) |
-| Four-day gap, ~1M backlog | Host sleep stopped Docker and the single broker; the volume survived | Drain at ~20k/batch; backfill klines T+1; trades and quotes from the gap are lost |
+| Four-day gap, ~1M backlog | Host sleep stopped Docker and the single broker; the volume survived | Drain at ~50k/batch; backfill klines T+1; trades and quotes from the gap are lost |
 | Glue `UpdateTable` timeouts on merge | Identical rows were rewritten on every lookback | `update_condition` skips unchanged rows (ADR-009) |
 | Full-table upsert slowed each batch | Merge work grew with the whole table | Partition-scoped anti-join merge (ADR-013) |
 | Superset 500s or login/catalog errors | IAM gaps, catalog case, Superset 6 config, request-forgery token | Scoped catalog actions; pin `AwsDataCatalog`; config module; cookie plus token header (ADR-011/012) |

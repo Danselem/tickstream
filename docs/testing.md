@@ -19,7 +19,7 @@ Terms such as *dbt test*, *GX*, and *checkpoint* are defined in the
 
 | Command | What it runs | Success looks like |
 |---|---|---|
-| `make lint typecheck test` | Ruff, mypy, 129 offline unit tests | Exit 0; 129 passed, 1 deselected |
+| `make lint format-check typecheck test` | Ruff, mypy, 150 offline unit tests | Exit 0; 150 passed, 1 deselected |
 | `RUN_KAFKA_TESTS=1 uv run pytest -m integration` | One producer → Kafka → consumer roundtrip | Exit 0 against `localhost:9092` |
 | `make quality` | GX suites over the live trade and quote windows | A report with all expectations green |
 | `make integrity` | Whole-table duplicate check | `duplicates = 0` |
@@ -53,9 +53,11 @@ small logic error is expensive:
 | `test_scheduler` | GX and integrity failures block dbt; health runs before the gate; maintenance ordering |
 | `test_gx_runner` | Empty, stale, duplicate, and non-positive-price windows fail; overlap is correct |
 | `test_integrity`, `test_health` | Duplicate counts, layer counts, freshness, ops-table writes |
-| `test_ops_tables`, `test_metrics` | Ops schemas, Arrow round-trips, lag edge cases, metrics aggregation |
-| `test_dbt_runner`, `test_maintenance` | dbt invocation, OPTIMIZE/VACUUM ordering and failure isolation |
+| `test_ops_tables`, `test_metrics` | Ops schemas, Arrow round-trips, malformed-event capture, lag edge cases, metrics aggregation |
+| `test_dbt_runner`, `test_maintenance` | dbt invocation, OPTIMIZE/VACUUM ordering, retention statements, failure isolation |
 | `test_repair`, `test_klines_backfill` | Dedup repair, archive parsing, file selection |
+| `test_kafka_producer` | Batching config, full-buffer flush/retry, retention-byte cap |
+| `test_docs_links` | Relative doc links and ADR anchors resolve |
 | `test_superset_provision` | Chart/dataset specs, filters, layout, labels, idempotent updates |
 
 The tests use fakes and temporary catalog state. They prove control flow, not that
@@ -86,14 +88,15 @@ The integrity check scans only `symbol` and `trade_id` across all bronze rows:
 duplicates = rows − distinct_keys
 ```
 
-It runs every 72 scheduler cycles. Any duplicate blocks dbt. This is the backstop
+It runs every 36 scheduler cycles. Any duplicate blocks dbt. This is the backstop
 for duplicates outside the recent GX window
 ([ADR-016](decisions.md#adr-016--whole-table-integrity-check-on-the-maintenance-cadence)).
 
 ### dbt tests
 
-The scheduled run always executes GX first. A manual `make dbt-build` skips GX,
-so run `make quality && make dbt-build` when you need the gate.
+The scheduled run always executes GX first, and `make dbt-build` now depends on
+`make quality`, so the manual path is gated too. `make dbt-build-unsafe` is the
+deliberate bypass for a backfill or recovery run.
 
 Every model has at least one test, but the suite is deliberately small: 52 data
 tests across 14 models (ADR-033). Instead of `not_null` on every column — which
@@ -132,17 +135,21 @@ them.
 
 1. install dependencies with `uv`;
 2. fail if `uv.lock` changed during install;
-3. run `make lint typecheck test`.
+3. run `make check` (lint, `ruff format --check`, mypy, offline tests);
+4. run `dbt deps` + `dbt parse` with a dummy bucket (catches broken refs, YAML, and
+   Jinja without AWS);
+5. run `tofu fmt -check -recursive` and `tofu validate -backend=false`.
 
-It does **not** run dbt, GX, integrity, or the Kafka integration test. Those need
-AWS or a live broker and are verified manually. The CI badge means “lint, types,
-and offline unit tests pass”, not “the pipeline is live”.
+It does **not** run dbt models, GX, integrity, or the Kafka integration test. Those
+need AWS or a live broker and are verified manually. The CI badge means “format,
+lint, types, dbt parsing, infrastructure syntax, and offline unit tests pass”, not
+“the pipeline is live”.
 
 ## What is green, and what it does not mean
 
 | Green check | It means | It does not mean |
 |---|---|---|
-| `make lint typecheck test` | Code style, types, and unit logic are sound | The cloud path works |
+| `make check` | Format, lint, types, and unit logic are sound | The cloud path works |
 | `make quality` | The recent bronze window passes the rules | All history is clean |
 | `make integrity` | No duplicate trade keys exist now | Future writes cannot duplicate |
 | `make dbt-build` | Models and their data tests pass | Superset is configured |

@@ -7,7 +7,7 @@ import pytest
 from pipeline.common.config import Settings
 from pipeline.common.models import IntegrityResult, QualityResult
 from pipeline.scheduler import run as run_module
-from pipeline.scheduler.run import parse_args, run_once
+from pipeline.scheduler.run import _next_sleep_s, parse_args, run_once
 
 
 def _settings() -> Settings:
@@ -54,9 +54,7 @@ def test_quality_failure_blocks_dbt(monkeypatch: pytest.MonkeyPatch) -> None:
         dbt_calls.append("dbt")
         return 0
 
-    monkeypatch.setattr(
-        run_module, "run_pipeline_health", lambda settings: ([], [])
-    )
+    monkeypatch.setattr(run_module, "run_pipeline_health", lambda settings: ([], []))
     monkeypatch.setattr(run_module, "run_quality", fake_quality)
     monkeypatch.setattr(run_module, "run_dbt_build", fake_dbt)
 
@@ -188,9 +186,7 @@ def test_integrity_failure_blocks_dbt(monkeypatch: pytest.MonkeyPatch) -> None:
         dbt_calls.append("dbt")
         return 0
 
-    monkeypatch.setattr(
-        run_module, "run_pipeline_health", lambda settings: ([], [])
-    )
+    monkeypatch.setattr(run_module, "run_pipeline_health", lambda settings: ([], []))
     monkeypatch.setattr(run_module, "run_quality", fake_quality)
     monkeypatch.setattr(run_module, "run_integrity", fake_integrity)
     monkeypatch.setattr(run_module, "run_dbt_build", fake_dbt)
@@ -238,14 +234,8 @@ def test_parse_args_maintenance_only_and_tables() -> None:
     assert args.maintenance_only is True
     assert args.tables == "bronze_trades"
     assert parse_args([]).maintenance_only is False
-    # default tables is all medallion tables
-    assert set(parse_args([]).tables.split(",")) == {
-        "bronze_trades",
-        "silver_trades",
-        "gold_candles_1m",
-        "gold_market_summary_daily",
-        "gold_market_summary_hourly",
-    }
+    # default tables covers every maintained table (medallion + ops)
+    assert set(parse_args([]).tables.split(",")) == set(run_module.MAINTENANCE_TABLES)
 
 
 def test_parse_args_integrity_only() -> None:
@@ -294,3 +284,11 @@ def test_maintenance_only_returns_one_on_failure(
     monkeypatch.setattr(run_module, "run_maintenance", fake_maintenance)
     assert run_module.run_maintenance_only(_settings(), ("bronze_trades",)) == 1
 
+
+def test_next_sleep_paces_start_to_start() -> None:
+    # A 10-minute cycle at a 10-minute interval sleeps nothing further.
+    assert _next_sleep_s(600.0, 600.0) == 0.0
+    # A slow cycle never asks for a negative sleep.
+    assert _next_sleep_s(600.0, 780.0) == 0.0
+    # A fast cycle waits the remainder, instead of a full extra interval.
+    assert _next_sleep_s(600.0, 120.0) == 480.0

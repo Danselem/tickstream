@@ -11,6 +11,18 @@ logger = get_logger("producer.kafka")
 
 TRADE_PARTITIONS = 3
 
+# Producer tuning (Kafka skill): a few ms of linger batches the 1 Hz ticker and
+# trade bursts into fewer requests; 1 MB matches the broker's target batch size.
+LINGER_MS = 5
+BATCH_SIZE_BYTES = 1_000_000
+# Bound the client-side buffer so a slow broker doesn't grow memory without limit.
+BUFFER_MAX_KBYTES = 65_536
+# Per-partition byte cap on the topic; retention.ms still applies. Prevents the
+# local Kafka volume from filling if a consumer is down for days.
+TOPIC_RETENTION_BYTES = 5_000_000_000
+# How long a full buffer gets to drain before the event is dropped.
+BUFFER_FLUSH_TIMEOUT_S = 5.0
+
 
 class EventProducer:
     """Produces validated events, keyed by symbol, into one topic."""
@@ -36,12 +48,19 @@ class EventProducer:
                 "acks": "all",
                 "enable.idempotence": True,
                 "compression.codec": "zstd",
+                "linger.ms": LINGER_MS,
+                "batch.size": BATCH_SIZE_BYTES,
+                "queue.buffering.max.kbytes": BUFFER_MAX_KBYTES,
                 "client.id": "tickstream-producer",
             }
         )
 
     def ensure_topic(
-        self, *, partitions: int = TRADE_PARTITIONS, retention_ms: int = 7 * 24 * 3600 * 1000
+        self,
+        *,
+        partitions: int = TRADE_PARTITIONS,
+        retention_ms: int = 7 * 24 * 3600 * 1000,
+        retention_bytes: int = TOPIC_RETENTION_BYTES,
     ) -> None:
         """Create the topic if absent (replication 1: single KRaft broker)."""
         admin = AdminClient({"bootstrap.servers": self._bootstrap})
@@ -51,7 +70,10 @@ class EventProducer:
                     self._topic,
                     num_partitions=partitions,
                     replication_factor=1,
-                    config={"retention.ms": str(retention_ms)},
+                    config={
+                        "retention.ms": str(retention_ms),
+                        "retention.bytes": str(retention_bytes),
+                    },
                 )
             ]
         )
@@ -66,14 +88,33 @@ class EventProducer:
                     raise
 
     def produce(self, event: TradeEvent | TickerEvent) -> None:
-        """Queue one event. Call `poll`/`flush` to drive delivery callbacks."""
-        self._producer.produce(
-            self._topic,
-            key=event.symbol.encode(),
-            value=event.model_dump_json().encode(),
-            partition=self._partition_map.get(event.symbol, -1),
-            on_delivery=_on_delivery,
-        )
+        """Queue one event. Call `poll`/`flush` to drive delivery callbacks.
+
+        A full local buffer gets one flush-and-retry, then the event is dropped
+        with an error log (ADR-038). Raising would tear down the WebSocket, which
+        loses far more data than one event; GX sees the resulting gap.
+        """
+        payload = event.model_dump_json().encode()
+
+        def _send() -> None:
+            self._producer.produce(
+                self._topic,
+                key=event.symbol.encode(),
+                value=payload,
+                partition=self._partition_map.get(event.symbol, -1),
+                on_delivery=_on_delivery,
+            )
+
+        try:
+            _send()
+        except BufferError:
+            logger.warning("producer_buffer_full", queued=self.queued())
+            self._producer.flush(BUFFER_FLUSH_TIMEOUT_S)
+            try:
+                _send()
+            except BufferError:
+                logger.error("produce_dropped", symbol=event.symbol, topic=self._topic)
+                return
         self._producer.poll(0)
 
     def poll(self, timeout_s: float) -> int:

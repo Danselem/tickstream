@@ -78,9 +78,7 @@ def run_pipeline_health(
     layers: list[tuple[str, Table]] = []
     for name, table_name in LAYER_TABLES:
         try:
-            layers.append(
-                (name, catalog.load_table(f"{settings.glue_database}.{table_name}"))
-            )
+            layers.append((name, catalog.load_table(f"{settings.glue_database}.{table_name}")))
         except NoSuchTableError:
             logger.warning("health_layer_missing", layer=name, table=table_name)
 

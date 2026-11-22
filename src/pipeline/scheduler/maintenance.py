@@ -1,8 +1,8 @@
 """Athena Iceberg maintenance: OPTIMIZE (compaction) + VACUUM (snapshot cleanup).
 
-Runs every `maintenance_every_n_runs` scheduler cycles (72; roughly every 1.5–2
-days at the current cycle time) plus on demand via `--maintenance`. Failures are
-logged per statement and never crash the loop.
+Runs every `maintenance_every_n_runs` scheduler cycles (36; roughly every 21 h at
+the current cycle time) plus on demand via `--maintenance`. Failures are logged
+per statement and never crash the loop.
 Note: Athena deletes at most 20,000 objects per VACUUM execution.
 """
 
@@ -17,20 +17,33 @@ logger = get_logger("scheduler.maintenance")
 # Provisioned by infra/athena.tf; engine AUTO tracks v3 (MERGE/OPTIMIZE/VACUUM).
 WORKGROUP = "tickstream-pipeline"
 
+# The five medallion tables plus the unpartitioned ops tables. Ops tables get one
+# file per append (~hundreds per day after metrics aggregation), so compaction is
+# what keeps their S3 request count from creeping back up (ADR-036).
 MAINTENANCE_TABLES = (
     "bronze_trades",
+    "bronze_tickers",
     "silver_trades",
     "gold_candles_1m",
     "gold_market_summary_daily",
     "gold_market_summary_hourly",
+    "pipeline_metrics",
+    "quality_results",
+    "integrity_results",
+    "layer_counts",
+    "symbol_freshness",
+    "malformed_events",
 )
+
+# Bronze only: silver/gold are rebuilt from it and are cheaper to leave intact.
+RETENTION_TABLES = ("bronze_trades", "bronze_tickers")
 
 StatementExecutor = Callable[[str], None]
 
 
 @dataclass(frozen=True)
 class MaintenanceOutcome:
-    """Per-statement result: OPTIMIZE and VACUUM for each medallion table."""
+    """Per-statement result: retention/OPTIMIZE/VACUUM for each table."""
 
     table: str
     statement: str
@@ -39,12 +52,26 @@ class MaintenanceOutcome:
 
 
 def build_statements(
-    database: str, tables: Sequence[str] = MAINTENANCE_TABLES
+    database: str,
+    tables: Sequence[str] = MAINTENANCE_TABLES,
+    retention_days: int = 0,
 ) -> list[tuple[str, str]]:
-    """(table, sql) pairs: OPTIMIZE then VACUUM per table, in dependency order."""
+    """(table, sql) pairs in dependency order: DELETE (if enabled), OPTIMIZE, VACUUM.
+
+    Retention is opt-in (ADR-037). Deletion uses Iceberg ``DELETE`` so snapshots
+    and manifests stay consistent; a raw S3 expiry would corrupt the table.
+    """
     statements: list[tuple[str, str]] = []
     for table in tables:
         qualified = f"{database}.{table}"
+        if retention_days > 0 and table in RETENTION_TABLES:
+            statements.append(
+                (
+                    table,
+                    f"DELETE FROM {qualified} "
+                    f"WHERE event_time < current_date - interval '{retention_days}' day",
+                )
+            )
         statements.append((table, f"OPTIMIZE {qualified} REWRITE DATA USING BIN_PACK"))
         statements.append((table, f"VACUUM {qualified}"))
     return statements
@@ -75,7 +102,9 @@ def run_maintenance(
     """Execute OPTIMIZE + VACUUM per table. Always returns per-statement outcomes."""
     execute = executor if executor is not None else _athena_executor(settings)
     outcomes: list[MaintenanceOutcome] = []
-    for table, sql in build_statements(settings.glue_database, tables):
+    for table, sql in build_statements(
+        settings.glue_database, tables, settings.bronze_retention_days
+    ):
         try:
             execute(sql)
         except Exception as exc:  # noqa: BLE001 — one table must not block the rest

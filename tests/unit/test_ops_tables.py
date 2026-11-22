@@ -12,6 +12,8 @@ from pipeline.common.iceberg import (
     INTEGRITY_RESULTS_TABLE,
     LAYER_COUNTS_ARROW_SCHEMA,
     LAYER_COUNTS_TABLE,
+    MALFORMED_EVENTS_ARROW_SCHEMA,
+    MALFORMED_EVENTS_TABLE,
     PIPELINE_METRICS_ARROW_SCHEMA,
     PIPELINE_METRICS_TABLE,
     QUALITY_RESULTS_ARROW_SCHEMA,
@@ -22,11 +24,18 @@ from pipeline.common.iceberg import (
     ensure_ops_tables,
     layer_counts_to_arrow,
     load_lake_catalog,
+    malformed_event_to_arrow,
     metrics_to_arrow,
     quality_result_to_arrow,
     symbol_freshness_to_arrow,
 )
-from pipeline.common.models import BatchReport, LayerCount, QualityResult, SymbolFreshness
+from pipeline.common.models import (
+    BatchReport,
+    LayerCount,
+    MalformedEvent,
+    QualityResult,
+    SymbolFreshness,
+)
 
 NAMESPACE = "testdb"
 
@@ -67,11 +76,13 @@ def test_ensure_ops_tables_is_idempotent(tmp_path: Path) -> None:
     assert first.integrity.name() == (NAMESPACE, INTEGRITY_RESULTS_TABLE)
     assert first.layer_counts.name() == (NAMESPACE, LAYER_COUNTS_TABLE)
     assert first.freshness.name() == (NAMESPACE, SYMBOL_FRESHNESS_TABLE)
+    assert first.malformed.name() == (NAMESPACE, MALFORMED_EVENTS_TABLE)
     assert first.quality.metadata.location == second.quality.metadata.location
     assert first.metrics.metadata.location == second.metrics.metadata.location
     assert first.integrity.metadata.location == second.integrity.metadata.location
     assert first.layer_counts.metadata.location == second.layer_counts.metadata.location
     assert first.freshness.metadata.location == second.freshness.metadata.location
+    assert first.malformed.metadata.location == second.malformed.metadata.location
 
 
 def test_quality_result_arrow_round_trip(tmp_path: Path) -> None:
@@ -126,3 +137,26 @@ def test_layer_counts_and_freshness_arrow_round_trip(tmp_path: Path) -> None:
     assert fresh.schema == SYMBOL_FRESHNESS_ARROW_SCHEMA
     append_arrow(tables.freshness, fresh)
     assert tables.freshness.scan().to_arrow().to_pylist()[0]["symbol"] == "ADAUSDT"
+
+
+def test_malformed_event_arrow_round_trip(tmp_path: Path) -> None:
+    catalog, settings = _catalog(tmp_path)
+    tables = ensure_ops_tables(catalog, settings.glue_database)
+    now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+    event = MalformedEvent(
+        dropped_at=now,
+        topic="trades.raw",
+        partition=1,
+        offset=42,
+        error="trade_id: Input should be a valid integer",
+        payload='{"symbol": "XRPUSDT", "trade_id": "oops"}',
+    )
+    arrow = malformed_event_to_arrow(event)
+    assert arrow.schema == MALFORMED_EVENTS_ARROW_SCHEMA
+    append_arrow(tables.malformed, arrow)
+    row = tables.malformed.scan().to_arrow().to_pylist()[0]
+    assert row["topic"] == "trades.raw"
+    assert row["partition"] == 1
+    assert row["offset"] == 42
+    assert "trade_id" in row["error"]
+    assert '"oops"' in row["payload"]

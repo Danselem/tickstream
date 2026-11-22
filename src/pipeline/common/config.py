@@ -57,7 +57,16 @@ class Settings(BaseSettings):
     dedup_scan_margin_s: int = 3600
     freshness_max_lag_s: int = 300
     quality_interval_s: int = 600
-    maintenance_every_n_runs: int = 72
+    # ~21 h at the current ~35 min cycle: compaction and VACUUM now also cover
+    # the unpartitioned ops tables, whose small files accumulate quickly.
+    maintenance_every_n_runs: int = 36
+    # Opt-in bronze retention (ADR-037). 0 keeps everything. When set, each
+    # maintenance cycle DELETEs older event days and VACUUMs the snapshots.
+    # Never expires S3 objects directly: that would corrupt Iceberg metadata.
+    bronze_retention_days: int = 0
+    # Alert thresholds (logs only; 0 disables). Checked on every flush (ADR-035).
+    lag_alert_messages: int = 5_000
+    ingest_lag_alert_s: int = 900
 
     log_level: str = "INFO"
 

@@ -107,7 +107,8 @@ choice was made. You do not need to read this glossary front to back.
 |---|---|---|
 | **ADR** | Architecture Decision Record: a short note explaining one design choice. | Records why the pipeline looks the way it does, including trade-offs. |
 | **Scheduler** | The small loop that runs quality checks, dbt, and maintenance. | Replaces Airflow for one predictable workflow. |
-| **Maintenance cycle** | The occasional `OPTIMIZE` + `VACUUM` + integrity + health run. | Keeps files, checks, and metadata under control every 72 cycles; it covers the five core tables, not every table. |
+| **Maintenance cycle** | The occasional `OPTIMIZE` + `VACUUM` + integrity + health run. | Keeps files, checks, and metadata under control every 36 cycles; it covers every maintained table (medallion and ops), not only the core five. |
+| **Dead-letter / malformed events** | A copy of a message that could not be processed, kept so it can be inspected later. | `malformed_events` stores the raw payload, error, and Kafka position before the consumer commits past it (ADR-035). |
 | **Split brain / stale handle** | Two workers act on an old view of the same table. | Caused the 15.8k duplicate incident; fixed by refreshing before the dedup scan. |
 | **Single point of failure (SPOF)** | One component whose failure stops the whole system. | The local single Kafka broker is the main example. |
 | **Least privilege** | Give an identity only the permissions it needs. | Limits the blast radius of a leaked key. |

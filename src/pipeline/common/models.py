@@ -191,3 +191,20 @@ class SymbolFreshness(BaseModel):
     symbol: str = Field(min_length=1)
     max_event_time: datetime | None = None
     freshness_seconds: float | None = Field(default=None, ge=0)
+
+
+class MalformedEvent(BaseModel):
+    """One payload that failed validation, preserved for forensics (ADR-035).
+
+    Dropping a malformed message and committing its offset is correct only if the
+    payload is recoverable; otherwise a producer bug silently loses data.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    dropped_at: datetime
+    topic: str = Field(min_length=1)
+    partition: int = Field(ge=0)
+    offset: int = Field(ge=0)
+    error: str = Field(min_length=1)
+    payload: str
