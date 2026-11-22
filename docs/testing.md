@@ -19,11 +19,11 @@ Terms such as *dbt test*, *GX*, and *checkpoint* are defined in the
 
 | Command | What it runs | Success looks like |
 |---|---|---|
-| `make lint typecheck test` | Ruff, mypy, 118 offline unit tests | Exit 0; 118 passed, 1 deselected |
+| `make lint typecheck test` | Ruff, mypy, 129 offline unit tests | Exit 0; 129 passed, 1 deselected |
 | `RUN_KAFKA_TESTS=1 uv run pytest -m integration` | One producer → Kafka → consumer roundtrip | Exit 0 against `localhost:9092` |
 | `make quality` | GX suites over the live trade and quote windows | A report with all expectations green |
 | `make integrity` | Whole-table duplicate check | `duplicates = 0` |
-| `make dbt-build` | 128 dbt nodes (14 models + 114 data tests) | All models and tests pass; this target does **not** run GX |
+| `make dbt-build` | 66 dbt nodes (14 models + 52 data tests) | All models and tests pass; this target does **not** run GX |
 | `make health` | Row counts and per-symbol freshness | Fresh ops rows in the health tables |
 
 `make test` excludes the integration marker, so the default suite is offline and
@@ -46,14 +46,14 @@ small logic error is expensive:
 |---|---|
 | `test_models`, `test_config` | Binance payload validation, UTC normalisation, env-driven settings |
 | `test_producer_ws` | Ping/pong, reconnect, and the per-message silence watchdog |
-| `test_batcher` | Size/interval flushes and that the next window starts after the flush |
-| `test_bronze_writer` | Partition-scoped anti-join, replay adds nothing, key handling |
+| `test_batcher` | Size/interval flushes per stream, window start semantics, metrics aggregation |
+| `test_bronze_writer` | Event-time-scoped anti-join, replay adds nothing, key handling |
 | `test_kafka_record` | Explicit symbol→partition routing and invalid-partition rejection |
 | `test_retry` | Transient S3/Kafka/commit failures retry; permanent failures fail fast |
 | `test_scheduler` | GX and integrity failures block dbt; health runs before the gate; maintenance ordering |
 | `test_gx_runner` | Empty, stale, duplicate, and non-positive-price windows fail; overlap is correct |
 | `test_integrity`, `test_health` | Duplicate counts, layer counts, freshness, ops-table writes |
-| `test_ops_tables`, `test_metrics` | Ops schemas, Arrow round-trips, lag edge cases |
+| `test_ops_tables`, `test_metrics` | Ops schemas, Arrow round-trips, lag edge cases, metrics aggregation |
 | `test_dbt_runner`, `test_maintenance` | dbt invocation, OPTIMIZE/VACUUM ordering and failure isolation |
 | `test_repair`, `test_klines_backfill` | Dedup repair, archive parsing, file selection |
 | `test_superset_provision` | Chart/dataset specs, filters, layout, labels, idempotent updates |
@@ -95,9 +95,20 @@ for duplicates outside the recent GX window
 The scheduled run always executes GX first. A manual `make dbt-build` skips GX,
 so run `make quality && make dbt-build` when you need the gate.
 
-Every model has data tests: unique keys, not-null fields, accepted values, OHLC
-bounds, and positive volume/notional. `dbt build` runs the tests with the models,
-so a failed test stops the build before the table is treated as ready.
+Every model has at least one test, but the suite is deliberately small: 52 data
+tests across 14 models (ADR-033). Instead of `not_null` on every column — which
+duplicates the GX null check and costs a separate Athena query per column — each
+model keeps a unique-key test plus one or two grouped `expression_is_true`
+invariants. A `coalesce` guard inside each expression means a NULL fails rather
+than slipping through as an UNKNOWN comparison.
+
+Uniqueness tests on the large incremental tables are scoped to the last three
+days (`config: where:`), because an incremental MERGE can only create duplicates
+around its own window; older partitions are frozen. GX and the whole-table
+integrity check remain the backstop for anything older.
+
+`dbt build` runs the tests with the models, so a failed test stops the build
+before the table is treated as ready.
 
 ### Live acceptance evidence
 

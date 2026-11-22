@@ -1,13 +1,15 @@
 version: 2
 
+# Thin views over bronze. GX already checks every bronze column in the recent
+# window, and silver re-tests the same values, so staging keeps one key test per
+# model rather than duplicating the full null matrix (ADR-033).
+
 models:
   - name: stg_trades
     description: "Typed view over bronze_trades. No dedup, no logic — silver owns that."
     columns:
       - name: symbol
         description: "Trading pair."
-        tests:
-          - not_null
       - name: trade_id
         description: "Binance trade id (unique per symbol)."
         tests:
@@ -18,8 +20,6 @@ models:
         description: "Base-asset quantity."
       - name: event_time
         description: "Exchange match time, UTC."
-        tests:
-          - not_null
       - name: ingest_time
         description: "Producer arrival time, UTC."
       - name: is_buyer_maker
@@ -30,37 +30,63 @@ models:
     columns:
       - name: symbol
         description: "Trading pair."
-        tests:
-          - not_null
       - name: open_time
         description: "Candle open time, UTC."
         tests:
           - not_null
+      - name: open
+        description: "First price of the minute."
+      - name: high
+        description: "High price of the minute."
+      - name: low
+        description: "Low price of the minute."
       - name: close
         description: "Close price."
-        tests:
-          - not_null
+      - name: volume
+        description: "Base volume."
+      - name: quote_volume
+        description: "Quote volume."
+      - name: trade_count
+        description: "Trades in the minute."
+      - name: taker_buy_base_volume
+        description: "Base volume bought by takers."
+      - name: taker_buy_quote_volume
+        description: "Quote volume bought by takers."
+      - name: ingest_time
+        description: "Archive load time, UTC."
 
   - name: stg_tickers
     description: "Typed view over bronze_tickers (1 Hz top-of-book snapshots). No dedup."
     columns:
       - name: symbol
         description: "Trading pair."
-        tests:
-          - not_null
       - name: event_time
         description: "Exchange event time, UTC."
         tests:
           - not_null
-      - name: bid_price
-        description: "Best bid price."
-        tests:
-          - not_null
-      - name: ask_price
-        description: "Best ask price."
-        tests:
-          - not_null
       - name: ingest_time
         description: "Producer arrival time, UTC."
-        tests:
-          - not_null
+      - name: last_price
+        description: "Last trade price."
+      - name: last_quantity
+        description: "Size of the last trade."
+      - name: bid_price
+        description: "Best bid price."
+      - name: bid_quantity
+        description: "Displayed size at the best bid."
+      - name: ask_price
+        description: "Best ask price."
+      - name: ask_quantity
+        description: "Displayed size at the best ask."
+      - name: open_24h
+        description: "Rolling 24 h open price."
+      - name: high_24h
+        description: "Rolling 24 h high price."
+      - name: low_24h
+        description: "Rolling 24 h low price."
+      - name: volume_24h
+        description: "Rolling 24 h base volume."
+      - name: quote_volume_24h
+        description: "Rolling 24 h quote volume."
+      - name: trade_count_24h
+        description: "Rolling 24 h trade count."

@@ -60,6 +60,8 @@ status is updated. `ADR-012a` remains at its historical position.
 | [ADR-030](#adr-030--start-the-batch-window-after-the-whole-flush) | Start the batch window after the whole flush | Amended by ADR-032 |
 | [ADR-031](#adr-031--five-minute-micro-batches-with-a-batch-scoped-dedup-scan) | Five-minute micro-batches + batch-scoped dedup | Accepted |
 | [ADR-032](#adr-032--aggregate-pipeline-metrics-and-start-the-window-before-observability) | Aggregate metrics; window before observability | Accepted |
+| [ADR-033](#adr-033--grouped-dbt-tests-scoped-to-recent-partitions) | Grouped dbt tests scoped to recent partitions | Accepted |
+| [ADR-034](#adr-034--seed-the-gold-volatility-window-with-one-prior-minute) | Seed the volatility window with one prior minute | Accepted |
 
 ## ADR-001 — Bronze idempotency via upsert, not append-only
 
@@ -685,3 +687,51 @@ status is updated. `ADR-012a` remains at its historical position.
   duplicate). Lag is sampled at the last flush instead of recorded per batch, and
   Superset sees fewer, wider rows. The `pipeline_metrics` schema is unchanged, so
   existing datasets keep working.
+
+## ADR-033 — Grouped dbt tests scoped to recent partitions
+
+- **Status:** accepted.
+- **Context:** the first dbt suite had 114 data tests, with `not_null` on almost
+  every column and several single-condition `expression_is_true` tests per model.
+  Great Expectations already checks nulls, types, and value ranges in bronze for
+  the recent window, so most of those dbt tests re-queried the same data for no new
+  signal. Every test is also a separate Athena query, and the uniqueness tests
+  scanned whole tables on every build.
+- **Decision:** keep one unique-key test and one or two grouped invariants per
+  model (52 tests total). Express invariants as multi-condition
+  `expression_is_true` with a `coalesce(column, failing_default)` guard on every
+  column, so a NULL fails instead of evaluating to UNKNOWN. Drop `not_null` on
+  pass-through columns, keep it on keys, and scope uniqueness tests on large
+  incremental tables to `current_date - interval '3' day` with `config: where:`.
+  Staging views keep a single key test each.
+- **Why:** a test should catch something the layer above cannot. Key uniqueness and
+  cross-column invariants (OHLC bounds, positive volume, uncrossed book) are dbt's
+  job; per-column nulls are bronze GX's job. Scoping uniqueness matches where an
+  incremental MERGE can actually create a duplicate.
+- **Consequence:** 114 → 52 tests, about half the Athena queries per build, with
+  the same Tier-1 coverage. The `coalesce` guards are easy to get wrong: a default
+  that satisfies the predicate (for example `coalesce(notional, 0) >= 0`) silently
+  passes NULLs, so defaults must fail. Whole-table uniqueness for old partitions now
+  relies on the maintenance integrity check, not dbt.
+
+## ADR-034 — Seed the gold volatility window with one prior minute
+
+- **Status:** accepted.
+- **Context:** `gold_candles_1m` recomputes a trailing window and computes
+  volatility from `lag(price)` over the rows it read. The first candle at the
+  window floor had no preceding trade inside the read range, so its first return
+  was missing. Because that candle then leaves the window on the next run, it is
+  never recomputed, and its volatility stayed permanently lower than a
+  full-table calculation.
+- **Decision:** read one extra minute before the window floor, compute candles for
+  it, and filter it out of the output (`candle_start >= window_floor`). The floor
+  itself is a CTE so both the read and the filter use the same value.
+- **Why:** the boundary candle needs exactly the last trade of the preceding
+  minute to seed one return. Reading and discarding one minute is cheap and makes
+  incremental volatility match a full recompute for every pair that traded in the
+  previous minute — true for all seven tracked symbols.
+- **Consequence:** the boundary candle's volatility is stable across runs. A symbol
+  that did not trade in the preceding minute still starts its return path at the
+  floor; this is a deliberate limit, since bridging an arbitrarily long gap would
+  make volatility depend on unrelated older trades. The extra rows are filtered,
+  so the MERGE key set and output schema are unchanged.

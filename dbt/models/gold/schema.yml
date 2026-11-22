@@ -1,5 +1,13 @@
 version: 2
 
+# Test policy (ADR-033): a few grouped, high-signal invariants per model instead
+# of `not_null` on every column. GX already checks nulls and types in bronze for
+# the recent window, so repeating that per column in dbt doubles the query count
+# without catching anything new. `coalesce(x, 0)` inside an expression makes a
+# NULL fail, so the grouped tests also cover the key columns' null contract.
+# Uniqueness tests are scoped to recent partitions because an incremental MERGE
+# can only create duplicates around its window; older data is frozen.
+
 models:
   - name: gold_candles_1m
     description: "1-minute OHLC candles with volume, VWAP, trade count and volatility (stddev of per-trade log returns). Incremental MERGE on (symbol, candle_start) with a 30-minute trailing recompute window."
@@ -8,8 +16,18 @@ models:
           combination_of_columns:
             - symbol
             - candle_start
+          config:
+            where: "candle_start >= current_date - interval '3' day"
       - dbt_utils.expression_is_true:
-          expression: "high >= low"
+          expression: >-
+            coalesce(high, 0) > 0 and coalesce(low, 0) > 0
+            and coalesce(open, 0) > 0 and coalesce(close, 0) > 0
+            and high >= low and high >= open and high >= close
+            and low <= open and low <= close
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(volume, 0) > 0 and coalesce(notional, -1) >= 0
+            and coalesce(trade_count, 0) >= 1 and coalesce(vwap, 0) > 0
     columns:
       - name: symbol
         description: "Trading pair."
@@ -21,48 +39,20 @@ models:
           - not_null
       - name: open
         description: "First trade price of the minute."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: high
         description: "Highest trade price of the minute."
-        tests:
-          - not_null
       - name: low
         description: "Lowest trade price of the minute."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: close
         description: "Last trade price of the minute."
-        tests:
-          - not_null
       - name: volume
         description: "Summed base-asset quantity."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: notional
         description: "Summed USD notional traded (sum(price*quantity))."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= 0"
       - name: vwap
         description: "Volume-weighted average price (sum(price*qty)/sum(qty))."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: trade_count
         description: "Number of trades in the minute."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= 1"
       - name: volatility
         description: "Sample stddev of per-trade log returns within the minute. NULL for single-trade candles."
 
@@ -73,8 +63,17 @@ models:
           combination_of_columns:
             - symbol
             - window_start
+          config:
+            where: "window_start >= current_date - interval '3' day"
       - dbt_utils.expression_is_true:
-          expression: "high >= low"
+          expression: >-
+            coalesce(high, 0) > 0 and coalesce(low, 0) > 0
+            and coalesce(open, 0) > 0 and coalesce(close, 0) > 0
+            and high >= low
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(notional, -1) >= 0 and coalesce(volume, 0) > 0
+            and coalesce(trade_count, 0) >= 1 and coalesce(trades_per_min, 0) > 0
     columns:
       - name: symbol
         description: "Trading pair."
@@ -86,40 +85,20 @@ models:
           - not_null
       - name: open
         description: "First trade price of the day."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: close
         description: "Last trade price of the day."
-        tests:
-          - not_null
       - name: high
         description: "Highest trade price of the day."
-        tests:
-          - not_null
       - name: low
         description: "Lowest trade price of the day."
-        tests:
-          - not_null
       - name: notional
         description: "USD notional traded over the day."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= 0"
       - name: volume
         description: "Base-asset quantity traded over the day."
-        tests:
-          - not_null
       - name: trade_count
         description: "Number of trades over the day."
-        tests:
-          - not_null
       - name: trades_per_min
         description: "Average trades per minute (sum of trade_count over minutes present)."
-        tests:
-          - not_null
       - name: change_pct
         description: "Day % change: (close - open) / open."
 
@@ -130,8 +109,17 @@ models:
           combination_of_columns:
             - symbol
             - window_start
+          config:
+            where: "window_start >= current_date - interval '3' day"
       - dbt_utils.expression_is_true:
-          expression: "high >= low"
+          expression: >-
+            coalesce(high, 0) > 0 and coalesce(low, 0) > 0
+            and coalesce(open, 0) > 0 and coalesce(close, 0) > 0
+            and high >= low
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(notional, -1) >= 0 and coalesce(volume, 0) > 0
+            and coalesce(trade_count, 0) >= 1 and coalesce(trades_per_min, 0) > 0
     columns:
       - name: symbol
         description: "Trading pair."
@@ -143,40 +131,20 @@ models:
           - not_null
       - name: open
         description: "First trade price of the hour."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: close
         description: "Last trade price of the hour."
-        tests:
-          - not_null
       - name: high
         description: "Highest trade price of the hour."
-        tests:
-          - not_null
       - name: low
         description: "Lowest trade price of the hour."
-        tests:
-          - not_null
       - name: notional
         description: "USD notional traded over the hour."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= 0"
       - name: volume
         description: "Base-asset quantity traded over the hour."
-        tests:
-          - not_null
       - name: trade_count
         description: "Number of trades over the hour."
-        tests:
-          - not_null
       - name: trades_per_min
         description: "Average trades per minute (sum of trade_count over minutes present)."
-        tests:
-          - not_null
       - name: change_pct
         description: "Hour % change: (close - open) / open."
 
@@ -216,13 +184,36 @@ models:
 
   - name: gold_candles_1m_hist
     description: "Historical 1m candles rebuilt from archive klines; volatility is NULL (ADR-026)."
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - symbol
+            - candle_start
     columns:
       - name: candle_start
         description: "Minute bucket start, UTC."
         tests:
           - not_null
+      - name: symbol
+        description: "Trading pair."
+      - name: open
+        description: "First price of the minute."
+      - name: high
+        description: "High price of the minute."
+      - name: low
+        description: "Low price of the minute."
+      - name: close
+        description: "Last price of the minute."
+      - name: volume
+        description: "Base volume."
+      - name: notional
+        description: "Quote volume."
       - name: vwap
         description: "Quote volume / base volume."
+      - name: trade_count
+        description: "Trades in the minute."
+      - name: volatility
+        description: "Always NULL: archive klines do not carry per-trade prices."
       - name: source
         description: "Always 'kline'."
         tests:
@@ -235,7 +226,13 @@ models:
           combination_of_columns:
             - symbol
             - candle_start
+          config:
+            where: "candle_start >= current_date - interval '3' day"
     columns:
+      - name: symbol
+        description: "Trading pair."
+        tests:
+          - not_null
       - name: candle_start
         description: "Minute bucket start, UTC."
         tests:
@@ -254,53 +251,40 @@ models:
           combination_of_columns:
             - symbol
             - window_start
+          config:
+            where: "window_start >= current_date - interval '3' day"
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(avg_spread_bps, -1) >= 0 and coalesce(avg_mid, 0) > 0
+            and coalesce(last_price, 0) > 0
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(avg_imbalance, 2) between -1 and 1
+            and coalesce(tick_count, 0) > 0
+            and coalesce(avg_bid_qty, -1) >= 0 and coalesce(avg_ask_qty, -1) >= 0
     columns:
       - name: symbol
         description: "Trading pair."
         tests:
           - not_null
-          - dbt_utils.expression_is_true:
-              expression: "LIKE '%USDT'"
       - name: window_start
         description: "Minute bucket, UTC."
         tests:
           - not_null
       - name: avg_spread_bps
         description: "Average quoted spread in basis points."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= 0"
       - name: avg_mid
         description: "Average mid price."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: avg_bid_qty
         description: "Average displayed best-bid quantity."
-        tests:
-          - not_null
       - name: avg_ask_qty
         description: "Average displayed best-ask quantity."
-        tests:
-          - not_null
       - name: avg_imbalance
         description: "Average (bid_qty - ask_qty) / (bid_qty + ask_qty), in [-1, 1]."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "between -1 and 1"
       - name: last_price
         description: "Last trade price in the minute."
-        tests:
-          - not_null
       - name: tick_count
         description: "Snapshots aggregated in the minute."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: last_ingest_time
         description: "Latest snapshot ingest time, UTC."
         tests:

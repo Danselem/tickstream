@@ -79,7 +79,7 @@ reach gold.
 
 | Table | One row per | Key | How it is built | Notes |
 |---|---|---|---|---|
-| `gold_candles_1m` | Symbol + minute | `(symbol, candle_start)` | Incremental merge, `day(candle_start)` + `symbol` | OHLC, volume, notional, VWAP, trade count, volatility; 30-minute recompute. Volatility is NULL for a single-trade minute. |
+| `gold_candles_1m` | Symbol + minute | `(symbol, candle_start)` | Incremental merge, `day(candle_start)` + `symbol` | OHLC, volume, notional, VWAP, trade count, volatility; 30-minute recompute seeded with one prior minute (ADR-034). Volatility is NULL for a single-trade minute. |
 | `gold_market_summary_daily` | Symbol + day | `(symbol, window_start)` | Incremental merge, `day(window_start)` + `symbol` | Open/close, high/low, notional, volume, trade count, trades/min, % change; two-day recompute. |
 | `gold_market_summary_hourly` | Symbol + hour | `(symbol, window_start)` | Incremental merge, `day(window_start)` + `symbol` | Same measures at hour grain; two-hour recompute. |
 | `gold_market_microstructure_1m` | Symbol + minute | `(symbol, window_start)` | Incremental merge, `day(window_start)` + `symbol` | Average spread (bps), mid, displayed bid/ask depth, imbalance, last price, snapshot count; 30-minute recompute. |

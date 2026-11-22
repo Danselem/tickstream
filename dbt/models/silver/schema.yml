@@ -1,5 +1,9 @@
 version: 2
 
+# Grouped invariants per model; see the test policy note in
+# dbt/models/gold/schema.yml (ADR-033). Model-level `expression_is_true` tests
+# spell out the full predicate because there is no column to prepend.
+
 models:
   - name: silver_trades
     description: "Deduped trades (one row per symbol + trade_id). Incremental MERGE with a 2-hour late-arrival lookback."
@@ -8,41 +12,33 @@ models:
           combination_of_columns:
             - symbol
             - trade_id
+          config:
+            where: "event_time >= current_date - interval '3' day"
+      - dbt_utils.expression_is_true:
+          expression: "coalesce(price, 0) > 0 and coalesce(quantity, 0) > 0"
+      - dbt_utils.expression_is_true:
+          expression: "symbol like '%USDT'"
     columns:
       - name: symbol
         description: "Trading pair (USDT-quoted; set via TICKSTREAM_SYMBOLS)."
         tests:
           - not_null
-          - dbt_utils.expression_is_true:
-              expression: "LIKE '%USDT'"
       - name: trade_id
         description: "Binance trade id (unique per symbol)."
         tests:
           - not_null
       - name: price
         description: "Execution price, must be positive."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: quantity
         description: "Base-asset quantity, must be positive."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: event_time
         description: "Exchange match time, UTC."
         tests:
           - not_null
       - name: ingest_time
         description: "Producer arrival time, UTC."
-        tests:
-          - not_null
       - name: is_buyer_maker
         description: "True when the buyer was the maker."
-        tests:
-          - not_null
 
   - name: silver_klines
     description: "Deduped archive 1m klines (one row per symbol + open_time). A view: the archive is static."
@@ -51,6 +47,11 @@ models:
           combination_of_columns:
             - symbol
             - open_time
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(high, 0) > 0 and coalesce(low, 0) > 0
+            and high >= low
+            and coalesce(volume, -1) >= 0 and coalesce(trade_count, -1) >= 0
     columns:
       - name: symbol
         description: "Trading pair."
@@ -60,28 +61,28 @@ models:
         description: "Candle open time, UTC."
         tests:
           - not_null
+      - name: open
+        description: "First price of the minute."
       - name: high
         description: "High price, >= low."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= low"
       - name: low
         description: "Low price, > 0."
+      - name: close
+        description: "Last price of the minute."
         tests:
           - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
       - name: volume
         description: "Base volume, non-negative."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: ">= 0"
+      - name: quote_volume
+        description: "Quote volume, non-negative."
       - name: trade_count
         description: "Trades in the minute."
-        tests:
-          - not_null
+      - name: taker_buy_base_volume
+        description: "Base volume bought by takers."
+      - name: taker_buy_quote_volume
+        description: "Quote volume bought by takers."
+      - name: ingest_time
+        description: "Archive load time, UTC."
 
   - name: silver_tickers
     description: "Deduped ticker snapshots (one row per symbol + event_time). Incremental MERGE with a 2-hour lookback."
@@ -90,6 +91,14 @@ models:
           combination_of_columns:
             - symbol
             - event_time
+          config:
+            where: "event_time >= current_date - interval '3' day"
+      - dbt_utils.expression_is_true:
+          expression: >-
+            coalesce(bid_price, 0) > 0 and coalesce(ask_price, 0) > 0
+            and coalesce(last_price, 0) > 0 and coalesce(trade_count_24h, -1) >= 0
+      - dbt_utils.expression_is_true:
+          expression: "bid_price <= ask_price"
     columns:
       - name: symbol
         description: "Trading pair (USDT-quoted)."
@@ -101,25 +110,27 @@ models:
           - not_null
       - name: bid_price
         description: "Best bid price, must be positive."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
+      - name: bid_quantity
+        description: "Displayed size at the best bid."
       - name: ask_price
         description: "Best ask price, must be positive."
-        tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              expression: "> 0"
+      - name: ask_quantity
+        description: "Displayed size at the best ask."
       - name: last_price
         description: "Last trade price."
-        tests:
-          - not_null
+      - name: last_quantity
+        description: "Size of the last trade."
+      - name: open_24h
+        description: "Rolling 24 h open price."
+      - name: high_24h
+        description: "Rolling 24 h high price."
+      - name: low_24h
+        description: "Rolling 24 h low price."
+      - name: volume_24h
+        description: "Rolling 24 h base volume."
+      - name: quote_volume_24h
+        description: "Rolling 24 h quote volume."
       - name: trade_count_24h
         description: "Rolling 24 h trade count."
-        tests:
-          - not_null
       - name: ingest_time
         description: "Producer arrival time, UTC."
-        tests:
-          - not_null

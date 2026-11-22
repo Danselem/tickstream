@@ -17,7 +17,7 @@ are limits and scale work, not missing core pieces. Terms are in the
 | Source streams | Trades + 1 Hz top-of-book quotes |
 | Trade volume | ~150–200/s (~15M/day) |
 | Tests | 118 offline unit tests; 1 opt-in Kafka integration test |
-| dbt | 128 nodes: 14 models + 114 data tests |
+| dbt | 66 nodes: 14 models + 52 data tests |
 | Superset | 20 charts / 10 datasets / 2 tabs |
 | Decisions | 30 ADRs + `ADR-012a` addendum |
 | Schedule | ~30–35 minutes per quality → dbt cycle |

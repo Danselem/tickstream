@@ -22,7 +22,7 @@ Iceberg; technical terms link to the [glossary](docs/glossary.md).
 | Throughput | ~150–200 trades/s (~15M/day) + 1 Hz quote per symbol |
 | Freshness | Gold ≤ ~35 min (scheduler cadence); quotes ≤ ~5 min (batch window) |
 | Quality | 118 offline tests; a Great Expectations gate blocks the scheduled SQL build |
-| dbt | 128 nodes: 14 SQL models + 114 data tests; core columns documented |
+| dbt | 66 nodes: 14 SQL models + 52 data tests; core columns documented |
 | Serving | 20 charts / 10 datasets across **Market** and **Pipeline health** |
 | Cost | $3.40 for 16–24 Oct; ~$11–12/mo run-rate against a $20 alert |
 

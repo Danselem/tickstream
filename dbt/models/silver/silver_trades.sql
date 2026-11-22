@@ -24,7 +24,11 @@ with ranked as (
         is_buyer_maker,
         row_number() over (
             partition by symbol, trade_id
-            order by ingest_time desc
+            -- Deterministic tiebreak: a replay can deliver the same key twice with
+            -- the same ingest_time but different measured values. Without the extra
+            -- columns Athena may pick a different winner per run, so an incremental
+            -- re-run would keep rewriting the row.
+            order by ingest_time desc, event_time desc, price desc, quantity desc
         ) as _dedup_rank
     from {{ ref("stg_trades") }}
     {% if is_incremental() %}
