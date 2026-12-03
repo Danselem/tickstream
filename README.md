@@ -126,7 +126,9 @@ Full steps: [runbook](docs/runbook.md#kline-backfill-history-for-charts-adr-026)
 | [Architecture](docs/architecture.md) | End-to-end flow, one trade's journey, guarantees, failure modes |
 | [Data model](docs/data-model.md) | Tables, fields, keys, partitions, example queries, retention |
 | [Testing](docs/testing.md) | What is proven, commands, evidence, CI scope, gaps |
-| [ADRs](docs/decisions.md) | 30 decisions + `ADR-012a`, why and consequences |
+| [SLOs](docs/slo.md) | Promises, targets, sources, and the queries behind them |
+| [Demo](docs/demo.md) | Ten-minute script: one trade, a crash, the gate, cost |
+| [ADRs](docs/decisions.md) | 38 decisions + `ADR-012a`, why and consequences |
 | [Runbook](docs/runbook.md) | Setup, triage, recovery, backfill, teardown |
 | [Cost](docs/cost.md) | Cost drivers, measured bills, guardrails, projection |
 | [Glossary](docs/glossary.md) | Plain definitions for technical terms |

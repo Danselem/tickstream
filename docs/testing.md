@@ -19,7 +19,7 @@ Terms such as *dbt test*, *GX*, and *checkpoint* are defined in the
 
 | Command | What it runs | Success looks like |
 |---|---|---|
-| `make check` | Ruff, `ruff format --check`, mypy, 150 offline unit tests | Exit 0; 150 passed, 1 deselected |
+| `make check` | Ruff, `ruff format --check`, mypy, 157 offline unit tests | Exit 0; 157 passed, 1 deselected |
 | `make test-integration` | One producer → Kafka → consumer roundtrip | Exit 0 against `localhost:9092` |
 | `make quality` | GX suites over the live trade and quote windows | A report with all expectations green |
 | `make integrity` | Whole-table duplicate check | `duplicates = 0` |
@@ -58,6 +58,7 @@ small logic error is expensive:
 | `test_dbt_runner`, `test_maintenance` | dbt invocation, OPTIMIZE/VACUUM ordering, retention statements, failure isolation |
 | `test_repair`, `test_klines_backfill` | Dedup repair, archive parsing, file selection |
 | `test_kafka_producer` | Batching config, full-buffer flush/retry, retention-byte cap |
+| `test_evidence` | S3 counting, dbt run parsing, Markdown snapshot rendering |
 | `test_docs_links` | Relative doc links and ADR anchors resolve |
 | `test_superset_provision` | Chart/dataset specs, filters, layout, labels, idempotent updates |
 

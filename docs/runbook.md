@@ -492,6 +492,84 @@ dashboard still reads.
 `gold_market_microstructure_1m`. The GX gate skips the ticker suite only if
 `bronze_tickers` does not exist yet.
 
+## Rebuild an empty or broken lake
+
+**Symptom:** `make evidence`, `make quality`, or a consumer logs
+`ICEBERG_MISSING_METADATA` or `Path does not exist` for a table's
+`metadata/*.metadata.json`. The Glue catalog still lists the tables, but the S3
+prefixes (`bronze/`, `dbt/`) are empty. This happened on 3 Dec 2026: the lake
+objects were deleted while the catalog was left in place. S3 versioning was
+suspended, so there was nothing to restore. The rebuild below starts empty.
+
+Do not delete anything until the checks agree that the data is gone.
+
+1. **Confirm the state.**
+
+   ```bash
+   aws s3 ls "s3://$TICKSTREAM_S3_BUCKET/"
+   aws glue get-tables --database-name tickstream \
+     --query 'TableList[].{Name:Name,Location:StorageDescriptor.Location,Type:Parameters.table_type}' \
+     --output table
+   ```
+
+   If `bronze/` or `dbt/` still has objects, stop: this is not the empty-lake case.
+
+2. **Drop the 14 Iceberg tables.** The eight views stay; dbt replaces them.
+
+   ```bash
+   for t in bronze_klines bronze_tickers bronze_trades gold_candles_1m \
+     gold_market_microstructure_1m gold_market_summary_daily \
+     gold_market_summary_hourly integrity_results layer_counts pipeline_metrics \
+     quality_results silver_tickers silver_trades symbol_freshness; do
+     aws glue delete-table --database-name tickstream --name "$t"
+   done
+   ```
+
+3. **Remove the orphaned warehouse objects** (old ops manifests with no metadata):
+
+   ```bash
+   aws s3 rm "s3://$TICKSTREAM_S3_BUCKET/warehouse/" --recursive
+   ```
+
+4. **Recreate the base tables** (bronze, klines, ops):
+
+   ```bash
+   bash -c 'set -a; source .env; set +a; exec "$@"' -- uv run python - <<'PY'
+   from pipeline.backfill.klines import KLINE_TABLE, ensure_kline_table
+   from pipeline.common.config import get_settings
+   from pipeline.common.iceberg import (
+       bronze_location, ensure_bronze_table, ensure_ops_tables,
+       ensure_ticker_table, load_lake_catalog, ticker_location,
+   )
+   s = get_settings()
+   c = load_lake_catalog(s)
+   ensure_bronze_table(c, s.glue_database, location=bronze_location(s))
+   ensure_ticker_table(c, s.glue_database, location=ticker_location(s))
+   ensure_kline_table(c, s.glue_database, location=f"s3://{s.s3_bucket}/bronze/{KLINE_TABLE}")
+   ensure_ops_tables(c, s.glue_database)
+   PY
+   ```
+
+5. **Rebuild silver/gold and the views** on the empty base:
+
+   ```bash
+   make dbt-build-unsafe
+   ```
+
+   `dbt-build-unsafe` is deliberate: the lake is empty, so the freshness gate
+   would fail and block table creation. Run `make quality` once data lands.
+
+6. **Start ingestion and verify.**
+
+   ```bash
+   make up
+   # wait for the first five-minute batch
+   make quality
+   make evidence HOURS=1
+   ```
+
+7. **Optional history:** `make backfill FORCE=1`, then `make superset`.
+
 ## Teardown
 
 **This deletes data.** Get explicit approval first.

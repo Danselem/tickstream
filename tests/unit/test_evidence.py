@@ -48,8 +48,8 @@ def test_parse_dbt_run_counts_statuses(tmp_path: Path) -> None:
         "metadata": {"generated_at": "2026-12-03T00:00:00Z"},
         "results": [
             {"status": "success", "execution_time": 1.5},
-            {"status": "success", "execution_time": 2.5},
-            {"status": "error", "execution_time": 0.5},
+            {"status": "pass", "execution_time": 2.5},
+            {"status": "fail", "execution_time": 0.5},
         ],
     }
     path = tmp_path / "run_results.json"

@@ -241,8 +241,10 @@ def parse_dbt_run(path: Path) -> DbtRun | None:
     return DbtRun(
         generated_at=(payload.get("metadata") or {}).get("generated_at"),
         nodes=len(results),
-        passed=statuses.get("success", 0),
-        failed=statuses.get("error", 0),
+        # dbt uses "success" for models and "pass" for tests; failures are
+        # "error" (models) and "fail" (tests).
+        passed=statuses.get("success", 0) + statuses.get("pass", 0),
+        failed=statuses.get("error", 0) + statuses.get("fail", 0),
         elapsed_s=round(sum(float(item.get("execution_time") or 0.0) for item in results), 3),
     )
 
