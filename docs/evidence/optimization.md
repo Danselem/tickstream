@@ -4,8 +4,9 @@
 without hurting freshness? The hypothesis is that file count scales with commits,
 not rows, so fewer larger commits should reduce objects by roughly 6×.
 
-**Status:** arm B (current) starts after the 3 Dec 2026 empty-lake rebuild. Run it
-for 24–48 h, take a snapshot, then run arm A for the same length and compare.
+**Status:** arm B (current) started **2026-12-03T18:40Z** at commit `f48e56e`,
+with 7 symbols and no backfill. Run it for 24–48 h, take a snapshot, then run arm A
+for the same length and compare.
 
 ## Variables
 
