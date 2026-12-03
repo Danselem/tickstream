@@ -7,6 +7,7 @@ requires-python = ">=3.12,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "Daniel Egbo" }]
 dependencies = [
+  "boto3>=1.43.106",
   "confluent-kafka>=2.11",
   "dbt-athena-community>=1.10",
   "dbt-core>=1.10",
@@ -56,7 +57,7 @@ warn_unused_ignores = true
 show_error_codes = true
 
 [[tool.mypy.overrides]]
-module = ["pyarrow.*", "confluent_kafka.*"]
+module = ["pyarrow.*", "confluent_kafka.*", "boto3.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

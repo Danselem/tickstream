@@ -23,7 +23,7 @@ DBT_PACKAGES := dbt/dbt_packages
 DBT_DEPS := $(UV) dbt deps --project-dir dbt --profiles-dir dbt
 DBT_BUILD := $(UV) dbt build --project-dir dbt --profiles-dir dbt
 
-.PHONY: help install up down logs restart lint format format-check typecheck test test-integration check require-env quality dbt-deps dbt-build dbt-build-unsafe dbt-refresh backfill maintenance compact dedup-bronze integrity health superset infra-bootstrap infra-plan infra-apply
+.PHONY: help install up down logs restart lint format format-check typecheck test test-integration check require-env quality dbt-deps dbt-build dbt-build-unsafe dbt-refresh backfill maintenance compact dedup-bronze integrity health evidence superset infra-bootstrap infra-plan infra-apply
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS=":.*?## "} {printf "  %-16s %s\n", $$1, $$2}'
@@ -114,6 +114,11 @@ integrity: require-env ## Whole-table bronze duplicate check (ADR-016)
 
 health: require-env ## Collect per-layer row counts + per-symbol freshness (ADR-021)
 	$(WITH_ENV) $(UV) python -m pipeline.scheduler --health-only
+
+HOURS ?= 24
+FORMAT ?= markdown
+evidence: require-env ## Read-only snapshot: S3 objects, freshness, lag, quality, dbt
+	$(WITH_ENV) $(UV) python -m pipeline.evidence --hours $(HOURS) --format $(FORMAT)
 
 superset: require-env ## Re-run dashboard provisioning against the running Superset (Phase 3+)
 	docker compose exec superset python /app/provision/provision.py
