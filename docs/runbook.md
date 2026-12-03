@@ -175,6 +175,7 @@ offsets.
 | Symptom | First check | Fix |
 |---|---|---|
 | Consumer restarts every few minutes; `curlCode: 28`; lag and rebalances | `docker compose logs consumer`; count retries | Transient-only retry, longer S3 timeouts, 15-minute poll interval |
+| Container `Exited (137)` after a kill or OOM | `docker ps -a --filter name=tickstream-consumer` | `docker compose up -d --scale consumer=3` recreates it; offsets replay and the anti-join keeps duplicates at 0 |
 | `batch_committed` shows `rows=1`; offset moves by 1; `max_event_time` frozen | `docker logs tickstream-consumer-1`; look for `batch_committed` | Restart a stuck replica; otherwise check `_flush()` ordering (ADR-014/032). The window starts right after write + commit |
 | Log shows `lag_alert` or `freshness_alert` | `docker logs tickstream-consumer-1`; compare with `pipeline_metrics` | Lag: check consumer health and partition balance. Freshness: check the producer/WebSocket. Thresholds are `TICKSTREAM_LAG_ALERT_MESSAGES` / `TICKSTREAM_INGEST_LAG_ALERT_S` (0 disables) |
 | Log shows `dropping_malformed_event` | `SELECT * FROM tickstream.malformed_events ORDER BY dropped_at DESC LIMIT 20` | Inspect the payload and error. A schema change usually needs a producer/model update; the rows are the record of what was lost (ADR-035) |
@@ -567,6 +568,11 @@ Do not delete anything until the checks agree that the data is gone.
    make quality
    make evidence HOURS=1
    ```
+
+   If a killed consumer stays `Exited (137)` despite `restart: unless-stopped`,
+   recreate it with `docker compose up -d --scale consumer=3`. On 3 Dec 2026 that
+   is exactly what happened after a SIGKILL; the scale-up restored the replica and
+   the integrity check stayed at 0 duplicates over 413,858 rows.
 
 7. **Optional history:** `make backfill FORCE=1`, then `make superset`.
 

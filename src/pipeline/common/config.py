@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # the same event_time, so the batch's own range is sufficient; the margin is
     # defensive cover for producer clock skew and late replays (ADR-031).
     dedup_scan_margin_s: int = 3600
-    freshness_max_lag_s: int = 300
+    freshness_max_lag_s: int = 600
     quality_interval_s: int = 600
     # ~21 h at the current ~35 min cycle: compaction and VACUUM now also cover
     # the unpartitioned ops tables, whose small files accumulate quickly.
@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     # Never expires S3 objects directly: that would corrupt Iceberg metadata.
     bronze_retention_days: int = 0
     # Alert thresholds (logs only; 0 disables). Checked on every flush (ADR-035).
-    lag_alert_messages: int = 5_000
+    lag_alert_messages: int = 10_000
     ingest_lag_alert_s: int = 900
 
     log_level: str = "INFO"

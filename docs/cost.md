@@ -8,6 +8,11 @@ recovery and a backfill, so it is not a steady-state month; the rough projection
 **$11–12/month** at current volume. S3 requests from many small files dominate. The
 $20 budget alert leaves headroom.
 
+**Rebuild note:** the lake was rebuilt empty on 3 December 2026 after its S3
+objects were deleted underneath the Glue catalog (see the runbook). The $3.40
+window above is historical and still valid; the next measured window starts from
+the rebuild, and the five-minute cadence should lower the request line.
+
 ## Why this bill looks the way it does
 
 S3 charges for stored bytes **and** for requests. A small Parquet file is still an

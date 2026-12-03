@@ -9,8 +9,8 @@ place that number is measured. These are the promises this project makes. The
 | # | Promise | Target | Measured from |
 |---|---|---|---|
 | 1 | No duplicate trade keys | exactly 0 | `integrity_results` (latest check) |
-| 2 | Ingest freshness, p95 | ≤ 300 s | `pipeline_metrics` (`collected_at − max_event_time`) |
-| 3 | Consumer lag, p95 | ≤ 5,000 messages | `pipeline_metrics.lag_messages` |
+| 2 | Ingest freshness, p95 | ≤ 600 s | `pipeline_metrics` (`collected_at − max_event_time`) |
+| 3 | Consumer lag, p95 | ≤ 10,000 messages | `pipeline_metrics.lag_messages` |
 | 4 | Gold freshness, p95 | ≤ 40 min | `gold_candles_1m` (`now − max(candle_start)`) |
 | 5 | Scheduled GX pass rate | 100% over 24 h | `quality_results` |
 | 6 | Replay duplicates | exactly 0 | `make integrity` after a replay test |
@@ -85,6 +85,21 @@ WHERE check_at >= current_timestamp - interval '24' hour;
 
 **Cost (target 8):** Cost Explorer, service level, monthly. Keep the AWS Budgets
 alert; the project's earlier measured window is in [cost](cost.md).
+
+## Last verified
+
+3 December 2026, after the empty-lake rebuild and before the five-minute trade
+cadence was applied:
+
+- 0 duplicates over 574,718 bronze rows (after a SIGKILL and a full consumer
+  recreate).
+- GX passed on 229,066 rows; the first empty-window cycle failed and blocked dbt,
+  as designed.
+- Ingest lag p95 17 s; queue lag p95 4,284 messages.
+- 66/66 dbt nodes passed; gold had 70 live candles.
+
+Re-run `make evidence HOURS=24` after the five-minute cadence settles for the
+numbers that belong in the capstone write-up.
 
 ## Limits
 

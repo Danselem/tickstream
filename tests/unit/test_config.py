@@ -33,6 +33,9 @@ def test_defaults_when_no_env_and_no_dotenv(monkeypatch: MonkeyPatch, tmp_path: 
     assert settings.ticker_batch_max_rows == 20_000
     assert settings.metrics_interval_s == 900
     assert settings.dedup_scan_margin_s == 3600
+    assert settings.freshness_max_lag_s == 600
+    assert settings.lag_alert_messages == 10_000
+    assert settings.ingest_lag_alert_s == 900
 
 
 def test_glue_catalog_carries_s3_timeouts() -> None:

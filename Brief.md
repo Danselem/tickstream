@@ -111,7 +111,7 @@ a five-minute overlap):
 - price and quantity are positive;
 - trade keys are unique within the window;
 - at least one row arrived;
-- the newest event is no older than 300 seconds.
+- the newest event is no older than 600 seconds.
 
 A failure stops the cycle: dbt does not run and the quality window does not
 advance. Results are summarized in `tickstream.quality_results`; manual runs also

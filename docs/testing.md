@@ -76,7 +76,7 @@ GX reads from the last successful run, minus a five-minute overlap, so the newes
 - price and quantity are positive;
 - `(symbol, trade_id)` is unique in the window;
 - at least one row arrived;
-- the newest event is no older than 300 seconds.
+- the newest event is no older than 600 seconds.
 
 Manual runs write reports to `quality/reports/`; scheduled runs write inside the
 scheduler container and summarize in `tickstream.quality_results`. A failure exits
@@ -119,13 +119,17 @@ before the table is treated as ready.
 
 | Check | Result |
 |---|---|
-| Restart and SIGKILL mid-stream | 0 duplicate rows; offsets resumed |
-| 3 → 2 → 3 consumer rebalance | 0 duplicates |
-| 20,000-row stale replay | 2 appended, 19,998 skipped |
-| Injected GX failure | Exit 1; dbt skipped |
+| Restart and SIGKILL mid-stream (Oct 2026) | 0 duplicate rows; offsets resumed |
+| 3 → 2 → 3 consumer rebalance (Oct 2026) | 0 duplicates |
+| 20,000-row stale replay (Oct 2026) | 2 appended, 19,998 skipped |
+| Injected GX failure (Oct 2026) | Exit 1; dbt skipped |
 | Archive backfill | 846,720 checksum-verified rows |
 | Ticker stream | ~5–7 messages/s; full five-minute batches, not one-row batches |
 | Dashboard | 20 charts / 10 datasets read live Athena rows |
+| **SIGKILL consumer-1** (3 Dec 2026) | 0 duplicates over 413,858 rows; the group revoked and reassigned partition 0; `docker compose up -d --scale consumer=3` restored the replica |
+| **Full 3-replica recreate** (3 Dec 2026) | 0 duplicates over 574,718 rows; lag drained below the 10k alert threshold |
+| **Empty-lake rebuild** (3 Dec 2026) | 14 broken tables dropped; 66/66 dbt nodes; GX passed on live data (229,066 rows) after one empty-window failure |
+| **Five-minute trade cadence** (3 Dec 2026) | First post-change batches wait for the 300 s window instead of flushing every 45 s |
 
 These checks need the running stack or AWS and are run manually. CI cannot prove
 them.

@@ -95,7 +95,7 @@ Key settings: `TICKSTREAM_SYMBOLS`, `TICKSTREAM_SYMBOL_PARTITIONS`,
 `TICKSTREAM_BATCH_INTERVAL_S=300`, `TICKSTREAM_BATCH_MAX_ROWS=50000`,
 `TICKSTREAM_TICKER_BATCH_INTERVAL_S=300`, `TICKSTREAM_TICKER_BATCH_MAX_ROWS=20000`,
 `TICKSTREAM_METRICS_INTERVAL_S=900`, `TICKSTREAM_DEDUP_SCAN_MARGIN_S=3600`,
-`TICKSTREAM_FRESHNESS_MAX_LAG_S=300`, `TICKSTREAM_MAINTENANCE_EVERY_N_RUNS=36`.
+`TICKSTREAM_FRESHNESS_MAX_LAG_S=600`, `TICKSTREAM_MAINTENANCE_EVERY_N_RUNS=36`.
 Retention stays off until `TICKSTREAM_BRONZE_RETENTION_DAYS` is set (ADR-037).
 
 ### Producers
@@ -131,7 +131,7 @@ Retention stays off until `TICKSTREAM_BRONZE_RETENTION_DAYS` is set (ADR-037).
 
 - Great Expectations (GX) validates the last successful window minus five minutes: required columns,
   key nulls, positive price/quantity, unique trade keys, at least one row, and
-  freshness ≤ 300 seconds.
+  freshness ≤ 600 seconds.
 - A failed suite writes evidence and blocks dbt; the quality window does not
   advance.
 - Every 36 cycles: whole-table duplicate check over bronze keys, per-layer row
