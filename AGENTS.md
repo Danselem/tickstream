@@ -31,7 +31,7 @@ docs/                                      architecture, data model, testing, AD
 ```
 
 ## Commands (the Makefile is the only entry point; add targets there)
-`make install` | `make up` | `make down` | `make lint` | `make format` | `make typecheck` | `make test` | `make check` | `make quality` | `make dbt-build` | `make infra-plan` | `make infra-apply`
+`make install` | `make up` | `make down` | `make lint` | `make format` | `make typecheck` | `make test` | `make test-integration` | `make check` | `make quality` | `make dbt-build` | `make infra-plan` | `make infra-apply`
 
 Run `make check` before finishing any task.
 

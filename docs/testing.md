@@ -20,15 +20,16 @@ Terms such as *dbt test*, *GX*, and *checkpoint* are defined in the
 | Command | What it runs | Success looks like |
 |---|---|---|
 | `make check` | Ruff, `ruff format --check`, mypy, 150 offline unit tests | Exit 0; 150 passed, 1 deselected |
-| `RUN_KAFKA_TESTS=1 uv run pytest -m integration` | One producer → Kafka → consumer roundtrip | Exit 0 against `localhost:9092` |
+| `make test-integration` | One producer → Kafka → consumer roundtrip | Exit 0 against `localhost:9092` |
 | `make quality` | GX suites over the live trade and quote windows | A report with all expectations green |
 | `make integrity` | Whole-table duplicate check | `duplicates = 0` |
-| `make dbt-build` | 66 dbt nodes (14 models + 52 data tests) | All models and tests pass; this target does **not** run GX |
+| `make dbt-build` | GX first, then 66 dbt nodes (14 models + 52 data tests) | GX passes and all models/tests pass |
 | `make health` | Row counts and per-symbol freshness | Fresh ops rows in the health tables |
 
 `make test` excludes the integration marker, so the default suite is offline and
-safe in CI. The live roundtrip uses a unique topic and consumer group, and skips
-unless `RUN_KAFKA_TESTS=1`.
+safe in CI. The live roundtrip uses a unique topic and consumer group;
+`make test-integration` sets `RUN_KAFKA_TESTS=1`, and without the flag the test
+skips.
 
 Run one test while debugging:
 
