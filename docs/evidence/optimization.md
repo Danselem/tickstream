@@ -65,10 +65,16 @@ recreated too, so the cycle count starts clean.
 | Step | When (UTC) | Command |
 |---|---|---|
 | Arm B start | 2026-12-04 22:06 | `make ab-arm ARM=B` |
-| Arm B snapshot | 2026-12-05 22:06 | `make ab-snapshot ARM=B PHASE=start` → `END` |
-| Arm A switch | 2026-12-05 22:10 | `make ab-arm ARM=A` |
-| Arm A snapshot | 2026-12-06 22:10 | `make ab-snapshot ARM=A PHASE=start` → `END` |
-| Restore B | 2026-12-06 22:15 | `make ab-arm ARM=B` |
+| Arm B start snapshot | 2026-12-04 22:10 | `make ab-snapshot ARM=B PHASE=start` |
+| Arm B end snapshot | 2026-12-05 22:10 | `make ab-snapshot ARM=B PHASE=end` |
+| Arm A switch | 2026-12-05 22:15 | `make ab-arm ARM=A` |
+| Arm A start snapshot | 2026-12-05 22:20 | `make ab-snapshot ARM=A PHASE=start` |
+| Arm A end snapshot | 2026-12-06 22:20 | `make ab-snapshot ARM=A PHASE=end` |
+| Restore B | 2026-12-06 22:25 | `make ab-arm ARM=B` |
+
+Each delta is the end snapshot minus that arm's start snapshot, 24 hours apart.
+The start snapshot is taken a few minutes after the switch, so the first dbt build
+is partially inside the window; over ~140 builds the difference is under 1%.
 
 Name the snapshots by arm and phase; the start snapshot for each arm is the
 baseline for that arm's delta.
