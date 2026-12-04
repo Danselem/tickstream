@@ -1,0 +1,66 @@
+{
+  "generated_at": "2026-12-04T22:10:32+00:00",
+  "window_hours": 24,
+  "s3": [
+    {
+      "prefix": "bronze/",
+      "objects": 7233,
+      "parquet": 3181
+    },
+    {
+      "prefix": "silver/",
+      "objects": 0,
+      "parquet": 0
+    },
+    {
+      "prefix": "gold/",
+      "objects": 0,
+      "parquet": 0
+    },
+    {
+      "prefix": "dbt/",
+      "objects": 9369,
+      "parquet": 6664
+    },
+    {
+      "prefix": "warehouse/",
+      "objects": 2768,
+      "parquet": 400
+    },
+    {
+      "prefix": "athena-results/",
+      "objects": 13033,
+      "parquet": 0
+    }
+  ],
+  "s3_total": 32418,
+  "s3_parquet_total": 10253,
+  "ops": {
+    "window_hours": 24,
+    "metric_rows": 214,
+    "last_collected": "2026-12-04T22:07:19+00:00",
+    "newest_event": "2026-12-04T22:06:21+00:00",
+    "ingest_lag_p50_s": 23.0,
+    "ingest_lag_p95_s": 41.0,
+    "lag_p95": 7190,
+    "lag_max": 10568,
+    "integrity_checked_at": "2026-12-04T19:49:29+00:00",
+    "integrity_duplicates": 0,
+    "integrity_total_rows": 14021656,
+    "quality_runs": 75,
+    "quality_passed": 72,
+    "quality_last_run": "2026-12-04T22:08:35+00:00"
+  },
+  "tables": {
+    "bronze_trades": 16127493,
+    "silver_trades": 15983516,
+    "gold_candles_1m": 7959
+  },
+  "dbt": {
+    "generated_at": "2026-12-03T18:16:50.510604Z",
+    "nodes": 66,
+    "passed": 66,
+    "failed": 0,
+    "elapsed_s": 421.253
+  }
+}

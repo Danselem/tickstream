@@ -35,9 +35,9 @@ The first version wrote every 45 seconds or 20,000 rows. Iceberg writes one
 Parquet file per partition per commit, and bronze is partitioned by event day and
 symbol. Nineteen hundred and twenty commits a day across seven symbols is not
 1,920 files; it is roughly 13,400 for trades and the same for quotes. Add the
-per-flush metrics rows and the pipeline was producing about **34,600 S3 objects a
-day**. S3 charges for requests as well as bytes, so the bill was driven by object
-count, not data volume.
+per-flush metrics rows and the pipeline was producing about **34,600 data and
+metrics objects a day** — before counting Iceberg metadata, dbt files, or Athena
+results.
 
 The dbt suite had 114 tests, many of them `not_null` checks on every column. Great
 Expectations already validated the same columns in the recent bronze window. The
@@ -134,10 +134,12 @@ restored it. The uncommitted window replayed, the anti-join rejected the duplica
 and the group carried on. That is the whole at-least-once argument, tested rather
 than asserted.
 
-**Optimization (A/B running).** The modeled before-state is ~34.6k objects/day and
-the modeled after-state is ~4.6k. Those are arithmetic, not measurements, so they
-do not appear as results here. The controlled 45 s vs 300 s A/B is in progress;
-its table will replace this paragraph before publication.
+**Optimization (A/B running).** The modeled before-state is ~34.6k data files/day
+and the modeled after-state is ~4.6k. Those are arithmetic, not measurements, so
+they do not appear as results here. A full-bucket count on 3 December showed that
+dbt rewrites and Athena result files were larger object groups than bronze; the
+clean 45 s vs 300 s A/B measures each prefix separately, and its table will replace
+this paragraph before publication.
 
 Cost is measured but historical: **$3.40 for 16–24 October 2026**, a nine-day
 window that included recovery and a backfill. The projection is **$11–12 per

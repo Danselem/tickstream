@@ -34,13 +34,29 @@ class _Client:
 def test_s3_counts_per_prefix_and_total() -> None:
     client = _Client(
         {
-            "bronze/": [{"KeyCount": 2}, {"KeyCount": 3}],
-            "": [{"KeyCount": 10}],
+            "bronze/": [
+                {
+                    "Contents": [
+                        {"Key": "bronze/a.parquet"},
+                        {"Key": "bronze/m.json"},
+                    ]
+                },
+                {"Contents": [{"Key": "bronze/b.parquet"}]},
+            ],
+            "": [
+                {
+                    "Contents": [
+                        {"Key": "x.parquet"},
+                        {"Key": "y.json"},
+                    ]
+                }
+            ],
         }
     )
-    counts, total = collect_s3_counts(client, "bucket", ["bronze/", "gold/"])
-    assert counts == [S3Count("bronze/", 5), S3Count("gold/", 0)]
-    assert total == 10
+    counts, total, parquet_total = collect_s3_counts(client, "bucket", ["bronze/", "gold/"])
+    assert counts == [S3Count("bronze/", 3, 2), S3Count("gold/", 0, 0)]
+    assert total == 2
+    assert parquet_total == 1
 
 
 def test_parse_dbt_run_counts_statuses(tmp_path: Path) -> None:
@@ -77,8 +93,9 @@ def test_render_markdown_covers_every_section() -> None:
     snapshot = EvidenceSnapshot(
         generated_at="2026-12-03T00:00:00+00:00",
         window_hours=24,
-        s3=[S3Count("bronze/", 1200), S3Count("athena-results/", 30)],
+        s3=[S3Count("bronze/", 1200, 900), S3Count("athena-results/", 30, 0)],
         s3_total=1230,
+        s3_parquet_total=900,
         ops=OpsSnapshot(
             window_hours=24,
             metric_rows=96,
@@ -109,8 +126,8 @@ def test_render_markdown_covers_every_section() -> None:
 
     for heading in ("S3 objects", "Ingestion", "Rows", "Quality and integrity", "dbt"):
         assert f"## {heading}" in text
-    assert "`bronze/` | 1,200" in text
-    assert "**total** | **1,230**" in text
+    assert "`bronze/` | 1,200 | 900" in text
+    assert "**total** | **1,230** | **900**" in text
     assert "Ingest lag p95 (s) | 45.6" in text
     assert "`gold_candles_1m` | 90,000" in text
     assert "Duplicates (latest check) | 0" in text
@@ -123,6 +140,7 @@ def test_render_markdown_without_dbt_results() -> None:
         window_hours=24,
         s3=[],
         s3_total=0,
+        s3_parquet_total=0,
         ops=OpsSnapshot(window_hours=24),
     )
     assert "run `make dbt-build` first" in render_markdown(snapshot)

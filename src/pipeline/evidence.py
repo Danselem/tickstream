@@ -8,6 +8,7 @@ live. Run it through `make evidence`.
 
 import argparse
 import json
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -31,10 +32,11 @@ DBT_RESULTS = Path(__file__).resolve().parents[2] / "dbt" / "target" / "run_resu
 
 @dataclass(frozen=True)
 class S3Count:
-    """Object count under one bucket prefix."""
+    """Object count under one bucket prefix, split by data files."""
 
     prefix: str
     objects: int
+    parquet: int = 0
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ class EvidenceSnapshot:
     window_hours: int
     s3: list[S3Count]
     s3_total: int
+    s3_parquet_total: int
     ops: OpsSnapshot
     tables: dict[str, int] = field(default_factory=dict)
     dbt: DbtRun | None = None
@@ -83,18 +86,25 @@ class EvidenceSnapshot:
 
 def collect_s3_counts(
     client: Any, bucket: str, prefixes: Sequence[str]
-) -> tuple[list[S3Count], int]:
-    """Count objects per prefix and for the whole bucket (paginated LIST)."""
+) -> tuple[list[S3Count], int, int]:
+    """Count objects and Parquet data files per prefix and for the whole bucket."""
 
-    def count(prefix: str) -> int:
+    def count(prefix: str) -> tuple[int, int]:
         total = 0
+        parquet = 0
         paginator = client.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-            total += int(page.get("KeyCount", 0))
-        return total
+            contents = page.get("Contents") or []
+            total += len(contents) if contents else int(page.get("KeyCount", 0))
+            parquet += sum(1 for obj in contents if str(obj.get("Key", "")).endswith(".parquet"))
+        return total, parquet
 
-    counts = [S3Count(prefix=prefix, objects=count(prefix)) for prefix in prefixes]
-    return counts, count("")
+    counts = []
+    for prefix in prefixes:
+        total, parquet = count(prefix)
+        counts.append(S3Count(prefix=prefix, objects=total, parquet=parquet))
+    total, parquet_total = count("")
+    return counts, total, parquet_total
 
 
 def _fetch_one(cursor: Any, sql: str) -> dict[str, Any] | None:
@@ -263,13 +273,14 @@ def _athena_cursor(settings: Settings) -> Any:
 def collect(settings: Settings, hours: int = 24) -> EvidenceSnapshot:
     """Collect one snapshot. Every section degrades independently on failure."""
     client = boto3.client("s3", region_name=settings.aws_region)
-    counts, total = collect_s3_counts(client, settings.s3_bucket, DEFAULT_PREFIXES)
+    counts, total, parquet_total = collect_s3_counts(client, settings.s3_bucket, DEFAULT_PREFIXES)
     ops = collect_ops(_athena_cursor(settings), settings.glue_database, hours)
     return EvidenceSnapshot(
         generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
         window_hours=hours,
         s3=counts,
         s3_total=total,
+        s3_parquet_total=parquet_total,
         ops=ops,
         tables=collect_table_rows(settings),
         dbt=parse_dbt_run(DBT_RESULTS),
@@ -297,11 +308,16 @@ def render_markdown(snapshot: EvidenceSnapshot) -> str:
         "",
         "## S3 objects",
         "",
-        "| Prefix | Objects |",
-        "|---|---:|",
+        "| Prefix | Objects | Parquet |",
+        "|---|---:|---:|",
     ]
-    lines += [f"| `{count.prefix}` | {count.objects:,} |" for count in snapshot.s3]
-    lines += [f"| **total** | **{snapshot.s3_total:,}** |", ""]
+    lines += [
+        f"| `{count.prefix}` | {count.objects:,} | {count.parquet:,} |" for count in snapshot.s3
+    ]
+    lines += [
+        f"| **total** | **{snapshot.s3_total:,}** | **{snapshot.s3_parquet_total:,}** |",
+        "",
+    ]
     lines += [
         "## Ingestion",
         "",
@@ -361,7 +377,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     settings = get_settings()
-    configure_logging(settings.log_level)
+    # stdout is the JSON payload; logs go to stderr.
+    configure_logging(settings.log_level, stream=sys.stderr)
     snapshot = collect(settings, hours=args.hours)
     if args.format == "json":
         print(json.dumps(asdict(snapshot), indent=2, default=str))

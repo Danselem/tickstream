@@ -2,13 +2,19 @@
 
 import logging
 import sys
+from typing import TextIO
 
 import structlog
 
 
-def configure_logging(level: str = "INFO") -> None:
-    """Configure stdlib + structlog for JSON output to stdout. Idempotent."""
-    logging.basicConfig(stream=sys.stdout, level=level.upper(), force=True)
+def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
+    """Configure stdlib + structlog for JSON output. Idempotent.
+
+    Docker captures stdout and stderr, so the default stays stdout. CLIs that emit
+    machine-readable output on stdout pass ``sys.stderr`` to keep the two apart.
+    """
+    output = stream or sys.stdout
+    logging.basicConfig(stream=output, level=level.upper(), force=True)
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
@@ -22,7 +28,7 @@ def configure_logging(level: str = "INFO") -> None:
             logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
         ),
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(sys.stdout),
+        logger_factory=structlog.PrintLoggerFactory(output),
         cache_logger_on_first_use=True,
     )
 

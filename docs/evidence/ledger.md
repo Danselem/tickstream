@@ -11,12 +11,18 @@ Classes follow the case-study evidence rule:
 - **Modeled** — arithmetic from a known shape, not a measurement.
 - **Observed** — seen in logs, not instrumented.
 
+**Scope warning:** the 34.6k baseline counts **bronze data files plus metrics**, not
+all S3 objects. The rebuilt bucket also contains Iceberg metadata, dbt files, and
+Athena result files. Compare per prefix; never set 34.6k against the bucket total.
+
 ## Claims
 
 | Claim | Class | Instrument | Window | Re-derive with | Status |
 |---|---|---|---|---|---|
 | Baseline ~34.6k data files/day (13.4k trades + 13.4k tickers + 7.7k metrics) | Modeled | 86,400 s / 45 s × 7 symbols; 4 metric writers | 24 h | arithmetic; old `.env` | Superseded by A/B |
-| Current ~4.6k data files/day | Modeled | 86,400 s / 300 s × 7 × 2 + 96 × 4 + 144 | 24 h | arithmetic; `make evidence` | **A/B running** |
+| Current ~4.6k data files/day | Modeled | 86,400 s / 300 s × 7 × 2 + 96 × 4 + 144 | 24 h | arithmetic; `make ab-diff` | **Clean A/B running** |
+| 3 Dec full-bucket composition (indicative): bronze 7,167 (3,150 Parquet), dbt 9,313, warehouse 2,724, athena-results 12,943, total 32,123 | Measured | `aws s3 ls --recursive` | 27 h, host slept | same command | Context only |
+| Clean arm B start: 32,418 objects / 10,253 Parquet | Measured | `make ab-snapshot` | 2026-12-04T22:10Z | `docs/evidence/arm-B-start.json` | Baseline, not a rate |
 | dbt nodes 128 → 66 | Measured | `dbt/target/manifest.json` | current | `dbt parse` + manifest count | Done |
 | dbt data tests 114 → 52 | Measured | schema YAML + manifest | current | manifest `resource_type=test` | Done |
 | 0 duplicate keys over 574,718 rows | Measured | `make integrity` (PyIceberg scan) | 3 Dec 2026 | same command | Done |
